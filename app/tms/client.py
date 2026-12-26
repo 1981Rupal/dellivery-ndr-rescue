@@ -1,18 +1,19 @@
 """Typed calls to the Dellivery TMS. The only module that knows its paths."""
 import asyncio
+import hashlib
+import uuid
 
 import httpx
 
 from .. import config
 from ..agent import TmsError
+from ..store import Store
 from .transport import RateLimiter, Transport
 
 
 class TmsClient:
-    _limiters: dict[str, RateLimiter] = {}   # shared per key: the limit is per key, not per client
-
-    def __init__(self, api_key: str, http: httpx.AsyncClient):
-        limiter = self._limiters.setdefault(api_key, RateLimiter())
+    def __init__(self, api_key: str, http: httpx.AsyncClient, store: Store):
+        limiter = RateLimiter(store, hashlib.sha256(api_key.encode()).hexdigest())   # the limit is per key
         self.t = Transport(http, limiter, base=config.TMS_BACKOFF)
         self.auth = {"Authorization": f"Bearer {api_key}"}
 
@@ -32,6 +33,13 @@ class TmsClient:
     async def shipment(self, awb: str) -> dict:
         """Status, next_attempt, opted_out and the TMS's own timeline."""
         return await self._get(f"/v1/shipments/{awb}")
+
+    async def create_test_ndr(self, reason: str, language: str) -> dict | None:
+        """Sandbox only: a fresh failed delivery to demo with."""
+        r = await self.t.request("POST", "/v1/sandbox/ndr", idempotency_key=uuid.uuid4().hex, headers_extra=self.auth,
+                                 json={"reason_code": reason, "language": language, "customer_name": "Asha Verma"})
+        body = r.json()
+        return await self.ndr((body.get("ndr") or body)["awb"])
 
     async def open_ndrs(self, pause: float = 0):
         page = 1

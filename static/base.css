@@ -1,0 +1,24 @@
+/* Mukta and Mukta Malar are one type family drawn for Latin, Devanagari and Tamil,
+   so all four customer languages sit together at the same weight and size. */
+@import url("https://fonts.googleapis.com/css2?family=Mukta:wght@400;500;600;700&family=Mukta+Malar:wght@400;500;600&display=swap");
+:root {
+  --ink: #171b26; --text: #262c3a; --mute: #5c6577; --line: #dfe3ea; --bg: #eff1f5; --card: #fff;
+  --gold: #ffb91d; --ok: #0f7a4b; --ok-bg: #e2f4ea; --warn: #9a4b00; --warn-bg: #fff0d2;
+  --bad: #ad2f22; --bad-bg: #fbe7e4; --info: #2257b8; --info-bg: #e6eefb;
+}
+* { box-sizing: border-box; }
+body { margin: 0; color: var(--text); background: var(--bg); font: 15px/1.5 Mukta, "Mukta Malar", system-ui, sans-serif; }
+h1, h2, h3, p, dl, dd { margin: 0; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
+.btn { border: 1px solid #c5ccd7; background: #fff; border-radius: 8px; padding: 6px 14px; font-weight: 500; white-space: nowrap; }
+.btn:hover { border-color: #8d97a8; }
+.btn.main { background: var(--ink); border-color: var(--ink); color: #fff; }
+.btn.main:hover { background: #2c3346; }
+.btn:disabled { opacity: .5; cursor: default; }
+.field { border: 1px solid #c5ccd7; border-radius: 8px; padding: 7px 10px; background: #fff; min-width: 0; }
+.mark { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: var(--gold); color: var(--ink); flex: none; }
+.mark svg { width: 19px; height: 19px; }
+[hidden] { display: none !important; }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

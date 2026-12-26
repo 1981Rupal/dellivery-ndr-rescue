@@ -16,15 +16,17 @@ curl -X POST $TMS/v1/sandbox/tenants -H 'content-type: application/json' -d '{"n
 TMS_API_KEY=... OPS_PASSWORD=... EVAL_HOOKS=1 uvicorn app.main:app
 python -m pytest            # unit and end-to-end, against a fake TMS that fails
 python -m evals.run         # 300 sample conversations; add --llm to use the model
+python scripts/smoke.py     # 8 customers through the running app, checked in the real TMS
 ```
-Console: `/ops` (any username, `OPS_PASSWORD`). All settings are in `.env.example`.
+Console: `/ops`, signing in with `OPS_PASSWORD`. **New test shipment** creates a failed delivery you can answer as the customer. All settings are in `.env.example`.
 
-## Deploy
-On Render: **New > Blueprint**, pick this repository, and enter the two keys when asked (both can be left empty at first). The console password is generated under the service's Environment tab.
+## Deploy (Vercel and Neon)
+1. In Vercel, import this repository. `vercel.json` sets the region, time limit and schedule.
+2. Under **Storage**, add **Neon** (Singapore, next to the app). It fills in `DATABASE_URL`.
+3. Set `TMS_API_KEY`, `OPS_PASSWORD`, `CRON_SECRET` (a long random string), `EVAL_HOOKS=1` and `MAX_CONTACTS=300`, then redeploy.
+4. Check it: `python scripts/smoke.py https://your-app.vercel.app`
 
-Elsewhere:
-
-Build the `Dockerfile` on a host that keeps one process running, with a Postgres `DATABASE_URL`. **Run exactly one instance**: the rate limiter and per-chat locks are in memory. Scaling out would mean moving both to Redis or Postgres.
+Vercel keeps no process running, so nothing important lives in memory. Chat locks and the TMS rate limit are database rows shared by all copies, and `/api/cron/tick` runs reminders, retries and polling every 15 minutes. The TMS webhook covers the time between polls. Anywhere else, the `Dockerfile` runs the same app with those jobs as background loops.
 
 ## Decisions
 - **Code decides, the model classifies.** Rules handle most messages for free. The LLM returns a fixed schema and never writes to customers or to the TMS.

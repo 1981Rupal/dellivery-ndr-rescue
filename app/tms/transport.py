@@ -3,31 +3,39 @@ import asyncio
 import logging
 import random
 import time
-from collections import deque
 
 import httpx
+import sqlalchemy as sa
+from sqlalchemy.exc import IntegrityError
 
 from ..agent import TmsError
+from ..store import Store, rates, ts
 
 log = logging.getLogger("ndr.tms")
 
 
 class RateLimiter:
-    """Sliding window, one per TMS key. In-process, so run a single worker process."""
-    def __init__(self, limit: int = 30, window: float = 60.0, clock=time.monotonic, sleep=asyncio.sleep):
-        self.limit, self.window, self.clock, self.sleep = limit, window, clock, sleep
-        self.sent: deque[float] = deque()
-        self.lock = asyncio.Lock()
+    """Sliding window per TMS key, kept in the database so all copies of the app share it.
+    A slot is claimed with compare-and-swap on `version`: if two copies race, one retries."""
+    def __init__(self, store: Store, name: str, limit: int = 30, window: float = 60.0, clock=ts, sleep=asyncio.sleep):
+        self.store, self.name, self.limit, self.window, self.clock, self.sleep = store, name, limit, window, clock, sleep
 
     async def acquire(self) -> None:
-        async with self.lock:
-            while True:
-                now = self.clock()
-                while self.sent and now - self.sent[0] >= self.window: self.sent.popleft()
-                if len(self.sent) < self.limit:
-                    self.sent.append(now)
-                    return
-                await self.sleep(self.window - (now - self.sent[0]) + 0.01)
+        while (wait := self._claim()) is not None: await self.sleep(wait)
+
+    def _claim(self) -> float | None:
+        """None when a slot was claimed, otherwise the seconds to wait before trying again."""
+        now = self.clock()
+        row = self.store.one(sa.select(rates).where(rates.c.name == self.name))
+        if not row:
+            try: self.store.run(rates.insert().values(name=self.name, stamps=[now], version=1))
+            except IntegrityError: return 0.01
+            return None
+        recent = [t for t in row["stamps"] if now - t < self.window]
+        if len(recent) >= self.limit: return self.window - (now - recent[0]) + 0.01
+        won = self.store.run(rates.update().where(rates.c.name == self.name, rates.c.version == row["version"])
+                             .values(stamps=recent + [now], version=row["version"] + 1))
+        return None if won else 0.01
 
 
 class Transport:

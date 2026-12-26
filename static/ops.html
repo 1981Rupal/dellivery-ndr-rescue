@@ -1,53 +1,56 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NDR Rescue: ops console</title>
-<style>
-:root{--ink:#1b2430;--mute:#5a6675;--line:#d9dee5;--bg:#f3f5f8;--acc:#0b5d8a;--warn:#9a4a00;--warnbg:#fdeeda;--ok:#1d6b3a}
-*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,"Noto Sans Devanagari","Noto Sans Tamil",sans-serif;color:var(--ink);background:var(--bg);height:100dvh;display:flex;flex-direction:column}
-header{background:#fff;border-bottom:1px solid var(--line);padding:12px 16px}h1{font-size:17px;margin:0 0 10px}h2{font-size:16px;margin:0}
-#metrics{display:flex;flex-wrap:wrap;gap:8px 28px;margin:0}#metrics div{display:flex;flex-direction:column-reverse}dt{color:var(--mute);font-size:12px}dd{margin:0;font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
-.wrap{flex:1;display:grid;grid-template-columns:minmax(340px,5fr) 7fr;min-height:0}
-.left{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line);background:#fff}.filters{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;padding:10px;border-bottom:1px solid var(--line)}
-select,input,button{font:inherit;padding:6px 8px;border:1px solid #aab3bf;border-radius:6px;background:#fff;color:inherit;min-width:0}button{cursor:pointer}button.p{background:var(--acc);border-color:var(--acc);color:#fff}button:disabled{opacity:.5}
-#list{flex:1;overflow-y:auto}.row{display:grid;grid-template-columns:1fr auto;gap:2px 8px;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:10px 12px}.row:hover{background:var(--bg)}.row[aria-current=true]{background:#e4eff6}
-.row small{color:var(--mute)}.tag{font-size:12px;border-radius:4px;padding:1px 6px;background:#e9edf2;justify-self:end;height:fit-content}.tag.w{background:var(--warnbg);color:var(--warn)}.tag.g{background:#e0f2e6;color:var(--ok)}
-.pager{display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-top:1px solid var(--line)}
-.right{display:flex;flex-direction:column;min-height:0}.top{background:#fff;border-bottom:1px solid var(--line);padding:12px 16px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}.top p{margin:2px 0 0;color:var(--mute)}
-#tl{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:8px}.b{max-width:76%;padding:8px 12px;border-radius:8px;background:#fff;border:1px solid var(--line);overflow-wrap:anywhere}.b.customer{align-self:flex-start}.b.agent,.b.ops{align-self:flex-end;background:#e4eff6;border-color:#c4dcea}.b.ops{background:#ece6f7;border-color:#d5c9ec}
-.b small,.e small{color:var(--mute);display:block;font-size:12px}.e{align-self:center;font-size:13px;color:var(--mute);text-align:center;max-width:90%;overflow-wrap:anywhere}.e.bad{color:var(--warn)}.e.good{color:var(--ok)}
-.act{background:#fff;border-top:1px solid var(--line);padding:10px 16px;display:grid;gap:8px}.act form{display:flex;flex-wrap:wrap;gap:6px}.act form input[type=text]{flex:1}.empty{margin:auto;color:var(--mute);padding:24px;text-align:center}#msg{color:#a3231b}
-@media(max-width:800px){body{height:auto}.wrap{grid-template-columns:1fr}#list{max-height:45vh}#tl{max-height:60vh}}
-</style>
-<header><h1>NDR Rescue</h1><dl id="metrics"></dl></header>
-<div class="wrap"><section class="left" aria-label="Conversations"><div class="filters">
-<select id="status" aria-label="Status"><option value="">All statuses</option><option value="needs_ops">Needs ops</option><option value="open">Open</option><option value="human">Human driving</option><option value="reattempt">Re-attempt booked</option><option value="address_update">Address updated</option><option value="prepaid">Prepaid</option><option value="rto">RTO confirmed</option><option value="opt_out">Opted out</option><option value="abuse">Closed: upset</option><option value="no_reply">No reply</option></select>
-<select id="reason" aria-label="Reason"><option value="">All reasons</option><option value="CUSTOMER_NOT_REACHABLE">Not reachable</option><option value="ADDRESS_ISSUE">Address issue</option><option value="FUTURE_DELIVERY_REQUESTED">Future delivery</option><option value="CUSTOMER_REFUSED">Refused</option><option value="COD_NOT_READY">Cash not ready</option></select>
-<select id="language" aria-label="Language"><option value="">All languages</option><option value="en">English</option><option value="hinglish">Hinglish</option><option value="hi">Hindi</option><option value="ta">Tamil</option></select>
-<select id="brand" aria-label="Brand"><option value="">All brands</option></select><input id="q" type="search" placeholder="AWB" aria-label="Search AWB"><select id="channel" aria-label="Source"><option value="pilot">Pilot</option><option value="eval">Automated tests</option></select></div>
-<div id="list"></div><div class="pager"><button id="prev">Previous</button><span id="count"></span><button id="next">Next</button></div></section>
-<section class="right" id="right" aria-label="Conversation"><p class="empty">Select a conversation to see its timeline.</p></section></div>
-<script>
-const $=i=>document.getElementById(i),F=['status','reason','language','brand','q','channel'];let off=0,cur=null,sig='';
-const OUT={reattempt:'Re-attempt booked',address_update:'Address updated',prepaid:'Prepaid',rto:'RTO confirmed',opt_out:'Opted out',abuse:'Closed: upset',handoff:'Handed to ops',no_reply:'No reply'},LANG={en:'English',hinglish:'Hinglish',hi:'Hindi',ta:'Tamil'},ACT=a=>({opt_out:'Opt-out',reattempt:'Re-attempt',address_update:'Address update',prepaid:'Prepaid switch',rto:'RTO'}[a]||a);
-const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e},when=t=>new Date(t*1000).toLocaleString([],{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}),reason=r=>r.toLowerCase().replaceAll('_',' ');
-const get=async u=>{const r=await fetch(u);if(!r.ok)throw Error(r.status);return r.json()};
-async function post(p,b){const r=await fetch('/api/ops/conversations/'+cur+p,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});if(!r.ok){const d=await r.json().catch(()=>({}));throw Error(typeof d.detail=='string'?d.detail:'That did not work. Try again.')}}
-async function metrics(){const m=await get('/api/ops/metrics'),t=m.median_minutes_to_resolve;$('metrics').replaceChildren(...[['Contacted',m.contacted],['Replied',m.replied],['Resolved',m.resolved],['Rescued',m.rescued_pct==null?'–':m.rescued+' ('+m.rescued_pct+'%)'],['Median time to resolve',t==null?'–':t<60?t+' min':(t/60).toFixed(1)+' h'],['Cost per rescue',m.inr_per_rescue==null?'–':'₹'+m.inr_per_rescue.toFixed(2)],['Needs ops',m.needs_ops]].map(([k,v])=>{const d=el('div');d.append(el('dt','',k),el('dd','',v));return d}))}
-function tag(c){if(c.needs_ops)return el('span','tag w','Needs ops');if(c.mode=='human')return el('span','tag w','Human driving');if(c.outcome)return el('span','tag'+(['reattempt','address_update','prepaid'].includes(c.outcome)?' g':''),OUT[c.outcome]);return el('span','tag',c.stage=='confirm'?'Awaiting yes':'Open')}
-async function list(){const p=new URLSearchParams({offset:off});F.forEach(f=>$(f).value&&p.set(f,$(f).value));const d=await get('/api/ops/conversations?'+p);
-$('list').replaceChildren(...(d.items.length?d.items.map(c=>{const b=el('button','row');b.setAttribute('aria-current',c.id==cur);b.append(el('b','',c.awb),tag(c),el('small','',c.brand+', '+reason(c.reason)+', '+LANG[c.language]),el('small','',when(c.updated_at)));b.onclick=()=>{cur=c.id;sig='';refresh()};return b}):[el('p','empty','No conversations match these filters.')]));
-$('count').textContent=d.total?`${off+1}–${off+d.items.length} of ${d.total}`:'0';$('prev').disabled=!off;$('next').disabled=off+50>=d.total}
-function line(e){const d=e.data,k=e.kind;if(['customer','agent','ops'].includes(k)){const b=el('div','b '+k,d.text);b.append(el('small','',({customer:'Customer',agent:d.reminder?'Agent, reminder':'Agent',ops:'Ops desk'})[k]+', '+when(e.at)));return b}
-const t={ndr:()=>`Delivery failed: ${reason(d.reason)}${d.remark?'. '+d.remark:''}`,pincode_check:()=>`Pincode ${d.pincode}: ${d.serviceable?'serviceable':'not serviceable'}`,tms_ok:()=>`${ACT(d.action)} saved in TMS${d.payload.date?': '+d.payload.date+', '+d.payload.slot:''}${d.by=='ops'?' by ops':d.by=='retry'?' on retry':''}`,tms_failed:()=>`${ACT(d.action)} not confirmed by TMS (${d.why})${d.will_retry?'. Retrying with the same key':''}`,tms_blocked:()=>`${ACT(d.action)} blocked: ${d.why}`,outcome:()=>'Outcome: '+(OUT[d.outcome]||d.outcome),takeover:()=>'Ops took over',release:()=>'Handed back to the agent',ops_resolved:()=>'Closed by ops',llm:()=>'Message read by the LLM (personal details masked)',skipped:()=>'Not contacted: '+d.why}[k];
-const x=el('div','e'+(k=='tms_ok'?' good':/failed|blocked/.test(k)?' bad':''),t?t():k);x.append(el('small','',when(e.at)));return x}
-async function detail(){if(!cur)return;const c=await get('/api/ops/conversations/'+cur),s=cur+c.mode+c.needs_ops+c.events.length;if(s==sig)return;sig=s;const h=c.mode=='human',gone=c.outcome=='opt_out',old=$('say')?.value||'';
-const top=el('div','top'),info=el('div');info.append(el('h2','',`${c.ndr.customer.name}, ${c.awb}`),el('p','',`${c.brand}, ₹${c.ndr.cod_amount}, attempt ${c.ndr.attempt_no}. ${c.ndr.address.line1}, ${c.ndr.address.city} ${c.ndr.address.pincode}`));
-const btns=el('div'),chat=el('a','','Open customer chat');chat.href='/c/'+cur;chat.target='_blank';chat.style.marginRight='10px';const tk=el('button',h?'':'p',h?'Hand back to agent':'Take over');tk.onclick=()=>act('/takeover',{human:!h});btns.append(chat,tk);top.append(info,btns);
-const tl=el('div');tl.id='tl';tl.append(...c.events.map(line));const a=el('div','act'),err=el('div');err.id='msg';err.setAttribute('role','alert');
-if(h&&!gone){const f=el('form'),i=el('input');i.type='text';i.id='say';i.value=old;i.required=true;i.maxLength=2000;i.placeholder='Message the customer';i.setAttribute('aria-label','Message the customer');f.append(i,el('button','p','Send'));f.onsubmit=e=>{e.preventDefault();const v=i.value;i.value='';act('/messages',{text:v}).then(ok=>{if(!ok&&$('say'))$('say').value=v})};a.append(f)}
-if(h||c.needs_ops){const f=el('form'),d=el('input'),s2=el('select');d.type='date';d.required=true;d.setAttribute('aria-label','Date');s2.setAttribute('aria-label','Slot');['morning','afternoon','evening'].forEach(x=>s2.append(el('option','',x)));const rto=el('button','','Mark RTO'),done=el('button','','Mark handled');rto.type=done.type='button';rto.onclick=()=>confirm('Return this order to the seller?')&&act('/action',{action:'rto'});done.onclick=()=>act('/action',{action:'resolve'});f.append(d,s2,el('button','','Book re-attempt'),rto,done);f.onsubmit=e=>{e.preventDefault();act('/action',{action:'reattempt',date:d.value,slot:s2.value})};a.append(f)}
-a.append(err);$('right').replaceChildren(top,tl,a);tl.scrollTop=1e9}
-async function act(p,b){try{await post(p,b);sig='';await refresh();return true}catch(e){sig='';await refresh();if($('msg'))$('msg').textContent=e.message;return false}}
-async function refresh(){await Promise.allSettled([metrics(),list(),detail()])}
-F.forEach(f=>$(f).oninput=()=>{off=0;list()});$('prev').onclick=()=>{off=Math.max(0,off-50);list()};$('next').onclick=()=>{off+=50;list()};
-['The Souled Store','Bombay Shaving Co','boAt','Lenskart Lite','Sugar Cosmetics','Snitch','Wakefit','Bewakoof','Plum','Mamaearth'].sort().forEach(b=>$('brand').append(el('option','',b)));
-refresh();setInterval(refresh,4000)
-</script></html>
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NDR Rescue</title>
+<link rel="stylesheet" href="/static/base.css"><link rel="stylesheet" href="/static/ops.css">
+<header class="bar">
+  <span class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8"/></svg></span>
+  <h1>NDR Rescue</h1>
+  <nav><button data-page="inbox" aria-current="page">Inbox</button><button data-page="results">Results</button></nav>
+  <span class="grow"></span>
+  <button class="btn" id="new">New test shipment</button>
+  <button class="quiet" id="logout">Sign out</button>
+</header>
+
+<main id="inbox" class="inbox">
+  <section class="pane list" aria-label="Conversations">
+    <div class="views" id="views" role="group" aria-label="Show">
+      <button data-status="" aria-pressed="true">All</button>
+      <button data-status="needs_ops" aria-pressed="false">Needs ops <b id="ops-count"></b></button>
+      <button data-status="open" aria-pressed="false">Open</button>
+      <button data-status="rescued" aria-pressed="false">Rescued</button>
+    </div>
+    <div class="filters">
+      <input class="field" id="q" type="search" placeholder="Search AWB" aria-label="Search AWB">
+      <select class="field" id="channel" aria-label="Source"><option value="pilot">Pilot</option><option value="eval">Test runs</option></select>
+      <details><summary>More filters</summary><div>
+      <select class="field" id="reason" aria-label="Reason"><option value="">Any reason</option></select>
+      <select class="field" id="language" aria-label="Language"><option value="">Any language</option></select>
+      <select class="field" id="brand" aria-label="Brand"><option value="">Any brand</option></select>
+      <select class="field" id="outcome" aria-label="Outcome"><option value="">Any outcome</option></select>
+      </div></details>
+    </div>
+    <div class="rows" id="rows"></div>
+    <div class="pager"><button class="quiet" id="prev">Newer</button><span id="count"></span><button class="quiet" id="next">Older</button></div>
+  </section>
+  <section class="pane talk" id="talk" aria-label="Conversation"></section>
+  <aside class="pane side" id="side" aria-label="Shipment"></aside>
+</main>
+
+<main id="results" class="results" hidden></main>
+
+<dialog id="new-dialog"><form method="dialog" id="new-form">
+  <h2>New test shipment</h2>
+  <p>Creates a failed delivery in the TMS sandbox and starts its chat, so you can play the customer.</p>
+  <label>Why the delivery failed<select class="field" id="new-reason"></select></label>
+  <label>Customer's language<select class="field" id="new-language"><option value="en">English</option><option value="hi">Hindi</option><option value="ta">Tamil</option></select></label>
+  <p class="error" role="alert"></p>
+  <div class="end"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn main" value="go">Create shipment</button></div>
+</form></dialog>
+<dialog id="rto-dialog"><form method="dialog">
+  <h2>Return this order?</h2>
+  <p>The TMS will cancel the delivery and send the parcel back to the seller. This cannot be undone from here.</p>
+  <div class="end"><button class="btn" value="cancel">Keep order</button><button class="btn main" value="go">Return to seller</button></div>
+</form></dialog>
+<script src="/static/ops.js"></script>
+</html>

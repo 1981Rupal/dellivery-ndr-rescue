@@ -1,8 +1,11 @@
 """Persistence. Events are append-only: they are both the chat and the audit timeline."""
+import asyncio
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 import sqlalchemy as sa
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from . import config
 
@@ -32,16 +35,25 @@ writes = sa.Table("writes", meta,
     sa.UniqueConstraint("tenant", "ndr_id", "action"))
 optouts = sa.Table("optouts", meta, sa.Column("who", sa.String(64), primary_key=True), sa.Column("at", sa.Float))
 
+# Shared by every running copy of the app (Vercel starts several), so not kept in memory.
+locks = sa.Table("locks", meta, sa.Column("name", sa.String(120), primary_key=True),
+    sa.Column("owner", sa.String(32)), sa.Column("until", sa.Float))
+rates = sa.Table("rates", meta, sa.Column("name", sa.String(64), primary_key=True),
+    sa.Column("stamps", sa.JSON), sa.Column("version", sa.Integer))
+
 
 def ts() -> float: return datetime.now(timezone.utc).timestamp()
 
 
 class Store:
     def __init__(self, url: str = config.DATABASE_URL):
-        kw = {"connect_args": {"check_same_thread": False}} if url.startswith("sqlite") else {"pool_pre_ping": True}
+        kw = {"connect_args": {"check_same_thread": False}} if url.startswith("sqlite") else {
+            "pool_pre_ping": True, "pool_size": 3, "max_overflow": 4, "pool_recycle": 240,
+            "connect_args": {"prepare_threshold": None}}   # Neon's pooler does not keep prepared statements
         if url in ("sqlite://", "sqlite:///:memory:"): kw["poolclass"] = sa.StaticPool
         self.db = sa.create_engine(url, **kw)
-        meta.create_all(self.db)
+        try: meta.create_all(self.db)
+        except DBAPIError: meta.create_all(self.db)   # another copy was creating them at the same moment
 
     def run(self, q):
         with self.db.begin() as c:
@@ -65,3 +77,25 @@ class Store:
 
     def timeline(self, cid: str, after: int = 0):
         return self.run(sa.select(events).where(events.c.conversation_id == cid, events.c.id > after).order_by(events.c.id))
+
+    # ---- coordination between copies of the app ----
+    @asynccontextmanager
+    async def lock(self, name: str, lease: float = 120, wait: float = 100):
+        """One holder at a time. The lease frees it if the holder crashes."""
+        owner, give_up = uuid.uuid4().hex, ts() + wait
+        while not self._take(name, owner, lease):
+            if ts() > give_up: raise TimeoutError(f"busy: {name.split(':')[0]}")
+            await asyncio.sleep(0.15)
+        try: yield
+        finally: self.run(locks.delete().where(locks.c.name == name, locks.c.owner == owner))
+
+    def _take(self, name: str, owner: str, lease: float) -> bool:
+        now = ts()
+        row = self.one(sa.select(locks).where(locks.c.name == name))
+        if row and row["until"] > now: return False
+        if row:   # expired: only one of the waiting copies can match the old owner
+            return self.run(locks.update().where(locks.c.name == name, locks.c.owner == row["owner"])
+                            .values(owner=owner, until=now + lease)) == 1
+        try: self.run(locks.insert().values(name=name, owner=owner, until=now + lease))
+        except IntegrityError: return False
+        return True

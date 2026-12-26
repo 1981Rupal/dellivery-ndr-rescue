@@ -28,7 +28,6 @@ def ndr(i=0, reason="CUSTOMER_NOT_REACHABLE", brand="Plum", **c):
 
 class Rig:
     def __init__(self, ndrs, **chaos):
-        TmsClient._limiters.clear()
         self.tms = make(ndrs, **chaos)
         self.svc = main.app.state.svc = Service(Store("sqlite://"), httpx.AsyncClient(transport=httpx.ASGITransport(self.tms), base_url="http://tms"))
         self.web = httpx.AsyncClient(transport=httpx.ASGITransport(main.app), base_url="http://app")
@@ -203,7 +202,86 @@ def test_tms_calls_give_up_before_the_customer_waits_too_long():
     clock, calls = [0.0], []
     async def sleep(s): clock[0] += s
     def handler(req): calls.append(1); clock[0] += 3; return httpx.Response(500)
-    t = Transport(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://tms"), RateLimiter(1000),
+    t = Transport(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://tms"), RateLimiter(Store("sqlite://"), "t", 1000),
                   attempts=20, base=1, deadline=25, sleep=sleep, clock=lambda: clock[0])
     with pytest.raises(agent.TmsError) as e: asyncio.run(t.request("POST", "/x", idempotency_key="k"))
     assert e.value.status is None and 3 <= len(calls) <= 6 and clock[0] <= 25 + 3
+
+
+# ---- several copies of the app at once, as on Vercel ----
+def two_copies(tmp_path, ndrs, **chaos):
+    """Two services with separate memory, one shared database and one TMS."""
+    a = Rig(ndrs, **chaos)
+    url = f"sqlite:///{(tmp_path / 'shared.db').as_posix()}"
+    return a.tms, [Service(Store(url), a.svc.http) for _ in range(2)]
+
+def test_two_copies_book_once(tmp_path):
+    async def go():
+        tms, (one, two) = two_copies(tmp_path, [ndr()], lose_rate=.3)
+        cid, _ = await one.start(ndr(), "k", "eval")
+        await one.receive(cid, f"{bookable()} evening")
+        await asyncio.gather(one.receive(cid, "yes"), two.receive(cid, "yes"))
+        for _ in range(3): await two.retry_pending()
+        assert [a[1] for a in tms.applied] == ["reattempt"]
+    asyncio.run(go())
+
+def test_two_copies_share_the_rate_limit(tmp_path):
+    from app.tms.transport import RateLimiter
+    url, now, slept = f"sqlite:///{(tmp_path / 'r.db').as_posix()}", [0.0], []
+    async def sleep(s): slept.append(s); now[0] += s
+    async def go():
+        copies = [RateLimiter(Store(url), "k", 30, 60, lambda: now[0], sleep) for _ in range(2)]
+        for i in range(30): await copies[i % 2].acquire()
+        assert not slept
+        await copies[0].acquire()
+        assert now[0] >= 60
+    asyncio.run(go())
+
+def test_webhook_and_poll_contact_a_customer_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "TMS_API_KEY", "pilot")
+    async def go():
+        _, (one, two) = two_copies(tmp_path, [ndr()])
+        await asyncio.gather(one.ingest(ndr()), two.ingest(ndr()))
+        assert one.metrics()["contacted"] == 1
+    asyncio.run(go())
+
+def test_a_crashed_holder_does_not_block_a_chat_forever():
+    async def go():
+        store = Store("sqlite://")
+        store._take("chat:x", "crashed", lease=-1)
+        async with store.lock("chat:x", wait=1): assert not store._take("chat:x", "other", 10)
+        assert store._take("chat:x", "other", 10)
+    asyncio.run(go())
+
+def test_cron_needs_its_secret(monkeypatch):
+    async def go():
+        rig = Rig([ndr()])
+        assert (await rig.web.get("/api/cron/tick", headers={"Authorization": "Bearer "})).status_code == 401
+        monkeypatch.setattr(config, "CRON_SECRET", "s3")
+        assert (await rig.web.get("/api/cron/tick")).status_code == 401
+        r = await rig.web.get("/api/cron/tick", headers={"Authorization": "Bearer s3"})
+        assert r.json() == {"retry_pending": "ok", "remind_due": "ok"}
+    asyncio.run(go())
+
+def test_sign_in(monkeypatch):
+    async def go():
+        rig = Rig([ndr()])
+        assert (await rig.web.get("/ops")).headers["location"] == "/login"
+        assert (await rig.web.post("/api/login", json={"password": "no"})).status_code == 401
+        assert (await rig.web.post("/api/login", json={"password": "pw"})).status_code == 200
+        assert (await rig.web.get("/api/ops/metrics")).status_code == 200
+        monkeypatch.setattr(config, "OPS_PASSWORD", "changed")
+        assert (await rig.web.get("/api/ops/metrics")).status_code == 401
+        monkeypatch.setattr(config, "OPS_PASSWORD", "")
+        assert (await rig.web.post("/api/login", json={"password": ""})).status_code == 401
+    asyncio.run(go())
+
+def test_list_shows_last_message_and_quick_replies():
+    async def go():
+        rig = Rig([ndr()]); cid, _ = await rig.start()
+        assert (await rig.web.get(f"/api/chat/{cid}")).json()["quick"] == []
+        await rig.say(cid, f"{bookable()} evening")
+        assert (await rig.web.get(f"/api/chat/{cid}")).json()["quick"] == ["Yes", "No"]
+        row = (await rig.web.get("/api/ops/conversations?channel=eval", auth=A)).json()["items"][0]
+        assert row["name"] == "Asha Rao" and row["last"]["from"] == "agent" and "ndr" not in row
+    asyncio.run(go())

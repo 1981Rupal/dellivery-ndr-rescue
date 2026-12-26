@@ -1,21 +1,104 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Delivery chat</title>
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Delivery chat</title>
+<link rel="stylesheet" href="/static/base.css">
 <style>
-*{box-sizing:border-box}body{margin:0;font:16px/1.4 system-ui,"Noto Sans Devanagari","Noto Sans Tamil",sans-serif;background:#e9e4dc;height:100dvh;display:flex;flex-direction:column;max-width:640px;margin:auto}
-header{background:#0b5d51;color:#fff;padding:12px 16px}header b{display:block}header span{font-size:13px;opacity:.85}
-main{flex:1;overflow-y:auto;padding:16px 12px;display:flex;flex-direction:column;gap:8px}
-.m{max-width:82%;padding:8px 12px;border-radius:10px;background:#fff;align-self:flex-start;overflow-wrap:anywhere}.m.me{align-self:flex-end;background:#d5f5c8}
-.m time{display:block;font-size:11px;color:#5c6660;text-align:right}
-form{display:flex;gap:8px;padding:10px;background:#f4f2ee}input{flex:1;min-width:0;font:inherit;padding:10px 14px;border:1px solid #b9beb8;border-radius:20px}
-button{font:inherit;border:0;border-radius:20px;padding:0 18px;background:#0b5d51;color:#fff}#err{color:#a3231b;font-size:14px;padding:0 16px;background:#f4f2ee}
+  body { height: 100dvh; display: flex; flex-direction: column; max-width: 620px; margin: auto; background: #e8e2d8; font-size: 16px; }
+  header { background: #0c5a4c; color: #fff; padding: 10px 14px; display: flex; gap: 12px; align-items: center; }
+  .avatar { width: 40px; height: 40px; border-radius: 50%; background: var(--gold); color: var(--ink); display: grid; place-items: center; font-weight: 700; font-size: 18px; }
+  header b { display: block; line-height: 1.25; }
+  header span { font-size: 13px; color: #cfe5df; }
+  main { flex: 1; overflow-y: auto; padding: 14px 12px; display: flex; flex-direction: column; gap: 6px; }
+  .day { align-self: center; background: #fff; border-radius: 6px; padding: 1px 10px; font-size: 13px; color: var(--mute); margin: 4px 0; }
+  .m { max-width: 84%; padding: 7px 11px 5px; border-radius: 4px 12px 12px 12px; background: #fff; align-self: flex-start; overflow-wrap: anywhere; box-shadow: 0 1px 1px #0000001a; }
+  .m.me { align-self: flex-end; background: #d6f3c6; border-radius: 12px 4px 12px 12px; }
+  .m time { display: block; font-size: 12px; line-height: 1.2; color: #59645f; text-align: right; }
+  .typing { display: flex; gap: 4px; padding: 13px; }
+  .typing i { width: 7px; height: 7px; border-radius: 50%; background: #8b9691; animation: blink 1s infinite alternate; }
+  .typing i:nth-child(2) { animation-delay: .25s; } .typing i:nth-child(3) { animation-delay: .5s; }
+  @keyframes blink { to { opacity: .25; } }
+  #quick { display: flex; gap: 8px; padding: 0 12px 8px; }
+  #quick button { flex: 1; border: 0; border-radius: 10px; background: #fff; color: #0c5a4c; font-weight: 600; padding: 9px; box-shadow: 0 1px 1px #0000001a; }
+  form { display: flex; gap: 8px; padding: 8px 10px 12px; }
+  form input { flex: 1; min-width: 0; border: 0; border-radius: 22px; padding: 10px 16px; background: #fff; }
+  form button { width: 44px; height: 44px; border: 0; border-radius: 50%; background: #0c5a4c; color: #fff; display: grid; place-items: center; flex: none; }
+  #error { color: var(--bad); font-size: 14px; padding: 0 16px; }
 </style>
-<header><b id="brand">Dellivery</b><span>Delivery help</span></header><main id="log" aria-live="polite"></main><div id="err" role="alert"></div>
-<form id="f"><input id="t" aria-label="Message" placeholder="Type a message" autocomplete="off" maxlength="2000" required><button>Send</button></form>
+<header><div class="avatar" id="avatar" aria-hidden="true">D</div><div><b id="brand">Dellivery</b><span>Delivery help by Dellivery</span></div></header>
+<main id="log" aria-live="polite"></main>
+<div id="quick"></div><div id="error" role="alert"></div>
+<form id="form"><input id="text" aria-label="Message" placeholder="Message" autocomplete="off" maxlength="2000" required>
+  <button aria-label="Send"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 20.5v-6.8L12 12l-9-1.7V3.5L22 12z"/></svg></button></form>
 <script>
-const api='/api/chat/'+location.pathname.split('/').pop(),$=i=>document.getElementById(i);let last=0,busy=false;
-async function pull(){if(busy)return;busy=true;try{const r=await fetch(api+'?after='+last);if(!r.ok)throw 0;const d=await r.json();$('brand').textContent='Dellivery for '+d.brand;
-for(const m of d.messages){last=m.id;const e=document.createElement('div');e.className='m '+(m.from=='me'?'me':'');e.textContent=m.text;const t=document.createElement('time');t.textContent=new Date(m.at*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});e.append(t);$('log').append(e)}
-if(d.messages.length)$('log').scrollTop=1e9}catch{}busy=false}
-$('f').onsubmit=async e=>{e.preventDefault();const text=$('t').value.trim();if(!text)return;$('t').value='';$('err').textContent='';
-try{const p=fetch(api,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({text})});setTimeout(pull,150);if(!(await p).ok)throw 0}catch{$('err').textContent='Message not sent. Please try again.';$('t').value=text}pull()};
-pull();setInterval(pull,2500)
-</script></html>
+  const api = "/api/chat/" + location.pathname.split("/").pop();
+  const $ = (id) => document.getElementById(id);
+  let lastId = 0, lastDay = "", loading = false, sending = false;
+
+  function add(cls, text) {
+    const e = document.createElement("div");
+    e.className = cls;
+    if (text) e.textContent = text;
+    $("log").append(e);
+    return e;
+  }
+
+  async function load() {
+    if (loading) return;
+    loading = true;
+    try {
+      const r = await fetch(api + "?after=" + lastId);
+      if (!r.ok) throw 0;
+      const d = await r.json();
+      $("brand").textContent = d.brand;
+      $("avatar").textContent = d.brand[0].toUpperCase();
+      if (d.messages.length) document.querySelector(".typing")?.remove();
+      for (const m of d.messages) {
+        const at = new Date(m.at * 1000), day = at.toLocaleDateString([], { day: "numeric", month: "long" });
+        if (day !== lastDay) add("day", (lastDay = day));
+        const time = document.createElement("time");
+        time.textContent = at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+        add(m.from === "me" ? "m me" : "m", m.text).append(time);
+        lastId = m.id;
+      }
+      if (sending && !document.querySelector(".typing")) add("m typing").innerHTML = "<i></i><i></i><i></i>";
+      $("quick").replaceChildren(...(sending ? [] : d.quick).map((t) => {
+        const b = document.createElement("button");
+        b.textContent = t;
+        b.onclick = () => send(t);
+        return b;
+      }));
+      if (d.messages.length || sending) $("log").scrollTop = 1e9;
+    } catch {}
+    loading = false;
+  }
+
+  async function send(text) {
+    if (sending) return;
+    sending = true;
+    $("error").textContent = "";
+    $("quick").replaceChildren();
+    const early = setTimeout(load, 250);   // show the customer's own message while the agent works
+    try {
+      const r = await fetch(api, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
+      if (!r.ok) throw 0;
+    } catch {
+      $("error").textContent = "Message not sent. Please try again.";
+      $("text").value = text;
+    }
+    clearTimeout(early);
+    sending = false;
+    document.querySelector(".typing")?.remove();
+    while (loading) await new Promise((ok) => setTimeout(ok, 50));
+    load();
+  }
+
+  $("form").onsubmit = (e) => {
+    e.preventDefault();
+    const text = $("text").value.trim();
+    if (text && !sending) { $("text").value = ""; send(text); }
+  };
+  load();
+  setInterval(() => document.hidden || load(), 3000);
+</script>
+</html>

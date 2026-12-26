@@ -6,6 +6,7 @@ import pytest
 
 from app import agent, nlu, privacy
 from app.tms.transport import RateLimiter, Transport
+from app.store import Store
 from evals.run import FakeTms
 
 NOW = datetime(2026, 12, 28, 9, tzinfo=agent.IST)  # Monday
@@ -74,7 +75,7 @@ def test_mask():
 def transport(handler, attempts=4):
     async def nosleep(_): pass
     c = httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://tms")
-    return Transport(c, RateLimiter(1000), attempts, sleep=nosleep)
+    return Transport(c, RateLimiter(Store("sqlite://"), "t", 1000), attempts, sleep=nosleep)
 
 def test_lost_response_is_retried_with_the_same_key():
     applied, calls = {}, []
@@ -99,7 +100,7 @@ def test_rate_limiter_never_exceeds_window():
     t = [0.0]; stamps = []
     async def sleep(s): t[0] += s
     async def go():
-        rl = RateLimiter(30, 60, lambda: t[0], sleep)
+        rl = RateLimiter(Store("sqlite://"), "t", 30, 60, lambda: t[0], sleep)
         for _ in range(95): await rl.acquire(); stamps.append(t[0])
     asyncio.run(go())
     assert all(b - a >= 60 for a, b in zip(stamps, stamps[30:]))

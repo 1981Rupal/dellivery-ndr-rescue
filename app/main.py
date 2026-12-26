@@ -1,23 +1,26 @@
 import asyncio
+import hashlib
+import hmac
 import logging
 import os
 import pathlib
 import secrets
+import time
 from contextlib import asynccontextmanager
 from typing import Literal
 
 import httpx
 import sqlalchemy as sa
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import config
 from .agent import TmsError
-from .service import Service
-from .store import Store, conversations as C
-from .tms.client import TmsClient
+from .service import RESCUED, Service
+from .store import Store, conversations as C, events as E
 
 logging.basicConfig(level=logging.INFO)
 logging.getLogger("httpx").setLevel(logging.WARNING)   # its INFO lines contain URLs with pincodes
@@ -40,8 +43,8 @@ async def lifespan(app: FastAPI):
         llm = LLM()
     async with httpx.AsyncClient(base_url=config.TMS_BASE_URL, timeout=10) as http:
         svc = app.state.svc = Service(Store(), http, llm)
-        jobs = [every(60, svc.remind_due), every(60, svc.retry_pending)]
-        if config.TMS_API_KEY: jobs.append(every(config.POLL_SECONDS, svc.poll))
+        jobs = [] if config.SERVERLESS else [every(60, svc.remind_due), every(60, svc.retry_pending)]
+        if jobs and config.TMS_API_KEY: jobs.append(every(config.POLL_SECONDS, svc.poll))
         tasks = [asyncio.create_task(j) for j in jobs]
         yield
         for t in tasks: t.cancel()
@@ -50,13 +53,34 @@ app = FastAPI(title="NDR Rescue", lifespan=lifespan, docs_url=None, redoc_url=No
 def svc(request: Request) -> Service: return request.app.state.svc
 
 
-def ops(cred: HTTPBasicCredentials = Depends(HTTPBasic())):
-    if not config.OPS_PASSWORD or not secrets.compare_digest(cred.password.encode(), config.OPS_PASSWORD.encode()):
-        raise HTTPException(401, "Wrong password", {"WWW-Authenticate": "Basic"})
+@app.exception_handler(TimeoutError)
+async def busy(request: Request, e: TimeoutError): return JSONResponse({"detail": "Busy, please try again"}, 503)
+
+
+# ---- ops sign-in: a signed cookie for the browser, HTTP Basic for scripts ----
+COOKIE, SESSION_HOURS = "ndr_ops", 12
+
+def same(a: str, b: str) -> bool: return bool(b) and secrets.compare_digest(a.encode(), b.encode())
+
+def sign(expires: str) -> str:
+    # Keyed by the password, so changing the password signs everyone out.
+    return hmac.new(config.OPS_PASSWORD.encode(), f"ops:{expires}".encode(), hashlib.sha256).hexdigest()
+
+def signed_in(request: Request) -> bool:
+    expires, _, mac = request.cookies.get(COOKIE, "").partition(".")
+    return bool(config.OPS_PASSWORD) and expires.isdigit() and int(expires) > time.time() and same(mac, sign(expires))
+
+def ops(request: Request, cred: HTTPBasicCredentials | None = Depends(HTTPBasic(auto_error=False))):
+    if not signed_in(request) and not (cred and same(cred.password, config.OPS_PASSWORD)):
+        raise HTTPException(401, "Please sign in")
 
 
 class Text(BaseModel): text: str = Field(min_length=1, max_length=2000)
 class EvalStart(BaseModel): awb: str; tms_api_key: str
+class Login(BaseModel): password: str = Field(max_length=200)
+class Sandbox(BaseModel):
+    reason: Literal["CUSTOMER_NOT_REACHABLE", "ADDRESS_ISSUE", "FUTURE_DELIVERY_REQUESTED", "CUSTOMER_REFUSED", "COD_NOT_READY"]
+    language: Literal["en", "hi", "ta"]
 class Takeover(BaseModel): human: bool
 class Action(BaseModel):
     action: Literal["reattempt", "rto", "prepaid", "resolve"]
@@ -76,7 +100,7 @@ def hooks():
 
 @app.post("/api/eval/conversations", dependencies=[Depends(hooks)])
 async def eval_start(b: EvalStart, s: Service = Depends(svc)):
-    try: ndr = await TmsClient(b.tms_api_key, s.http).ndr(b.awb)
+    try: ndr = await s.client(b.tms_api_key).ndr(b.awb)
     except TmsError as e: raise HTTPException(502, f"TMS: {e}")
     if not ndr: raise HTTPException(404, "No NDR for this AWB")
     cid, texts = await s.start(ndr, b.tms_api_key, "eval")
@@ -89,15 +113,18 @@ async def eval_message(cid: str, b: Text, s: Service = Depends(svc)):
 
 
 # ---- customer chat: the link itself is the credential ----
+QUICK = {"en": ["Yes", "No"], "hinglish": ["Haan", "Nahi"], "hi": ["हाँ", "नहीं"], "ta": ["ஆம்", "இல்லை"]}
+
 @app.get("/c/{cid}")
 async def chat_page(cid: str, s: Service = Depends(svc)): found(s, cid); return FileResponse(STATIC / "chat.html")
 
 @app.get("/api/chat/{cid}")
 async def chat_read(cid: str, after: int = 0, s: Service = Depends(svc)):
-    brand = found(s, cid)["brand"]
+    conv = found(s, cid)
+    waiting = conv["stage"] == "confirm" and conv["mode"] == "bot"
     rows = [{"id": e["id"], "at": e["at"], "from": "me" if e["kind"] == "customer" else "them", "text": e["data"]["text"]}
             for e in s.store.timeline(cid, after) if e["kind"] in ("customer", "agent", "ops")]
-    return {"brand": brand, "messages": rows}
+    return {"brand": conv["brand"], "messages": rows, "quick": QUICK[conv["language"]] if waiting else []}
 
 @app.post("/api/chat/{cid}")
 async def chat_send(cid: str, b: Text, s: Service = Depends(svc)):
@@ -111,18 +138,49 @@ async def webhook(token: str, request: Request, s: Service = Depends(svc)):
     body = await request.json()
     awb = body.get("awb") or next((v["awb"] for v in body.values() if isinstance(v, dict) and "awb" in v), None)
     if awb:
-        ndr = await TmsClient(config.TMS_API_KEY, s.http).ndr(str(awb))
+        ndr = await s.client(config.TMS_API_KEY).ndr(str(awb))
         if ndr: await s.ingest(ndr)
     return {"ok": True}
 
 
+# ---- scheduled jobs on Vercel (see vercel.json); each one is safe to run twice ----
+@app.get("/api/cron/tick")
+async def tick(request: Request, s: Service = Depends(svc)):
+    if not same(request.headers.get("authorization", ""), config.CRON_SECRET and f"Bearer {config.CRON_SECRET}"):
+        raise HTTPException(401)
+    done = {}
+    for job in (s.retry_pending, s.remind_due, *([s.poll] if config.TMS_API_KEY else [])):
+        try: await job(); done[job.__name__] = "ok"
+        except Exception as e:
+            done[job.__name__] = type(e).__name__
+            log.error("%s failed: %s", job.__name__, type(e).__name__)
+    return done
+
+
 # ---- ops console ----
+@app.get("/login")
+async def login_page(): return FileResponse(STATIC / "login.html")
+
+@app.post("/api/login")
+async def login(b: Login, request: Request):
+    if not same(b.password, config.OPS_PASSWORD): raise HTTPException(401, "That password is not right")
+    expires = str(int(time.time() + SESSION_HOURS * 3600))
+    r = JSONResponse({"ok": True})
+    r.set_cookie(COOKIE, f"{expires}.{sign(expires)}", max_age=SESSION_HOURS * 3600, httponly=True, samesite="lax",
+                 secure=config.SERVERLESS)
+    return r
+
+@app.post("/api/logout")
+async def logout():
+    r = JSONResponse({"ok": True}); r.delete_cookie(COOKIE); return r
+
 @app.get("/")
 async def home(): return RedirectResponse("/ops")
 @app.get("/healthz")
 async def health(s: Service = Depends(svc)): s.store.run(sa.text("select 1")); return {"ok": True}
-@app.get("/ops", dependencies=[Depends(ops)])
-async def console(): return FileResponse(STATIC / "ops.html")
+@app.get("/ops")
+async def console(request: Request):
+    return FileResponse(STATIC / "ops.html") if signed_in(request) else RedirectResponse("/login")
 @app.get("/api/ops/metrics", dependencies=[Depends(ops)])
 async def metrics(s: Service = Depends(svc)): return s.metrics()
 
@@ -133,13 +191,31 @@ async def listing(s: Service = Depends(svc), channel: str = "pilot", status: str
     if status == "needs_ops": cond.append(C.c.needs_ops)
     elif status == "human": cond.append(C.c.mode == "human")
     elif status == "open": cond.append(C.c.stage != "closed")
+    elif status == "rescued": cond.append(C.c.outcome.in_(RESCUED))
     elif status: cond.append(C.c.outcome == status)
     for col, v in ((C.c.reason, reason), (C.c.brand, brand), (C.c.language, language)):
         if v: cond.append(col == v)
     if q: cond.append(C.c.awb.contains(q.strip(), autoescape=True))
-    cols = [C.c[k] for k in ("id", "awb", "brand", "reason", "stage", "outcome", "language", "needs_ops", "mode", "replied", "updated_at")]
+    cols = [C.c[k] for k in ("id", "awb", "brand", "reason", "stage", "outcome", "language", "needs_ops", "mode", "replied", "updated_at", "ndr")]
     total = s.store.one(sa.select(sa.func.count().label("n")).where(*cond))["n"]
-    return {"total": total, "items": s.store.run(sa.select(*cols).where(*cond).order_by(C.c.updated_at.desc(), C.c.id).limit(50).offset(offset))}
+    items = s.store.run(sa.select(*cols).where(*cond).order_by(C.c.updated_at.desc(), C.c.id).limit(50).offset(offset))
+    newest = sa.select(sa.func.max(E.c.id)).where(E.c.conversation_id.in_([c["id"] for c in items]),
+                                                  E.c.kind.in_(["customer", "agent", "ops"])).group_by(E.c.conversation_id)
+    last = {e["conversation_id"]: e for e in s.store.run(sa.select(E).where(E.c.id.in_(newest)))}
+    for c in items:
+        c["name"], e = c.pop("ndr")["customer"]["name"], last.get(c["id"])
+        c["last"] = {"from": e["kind"], "text": e["data"]["text"][:120]} if e else None
+    return {"total": total, "items": items}
+
+@app.post("/api/ops/sandbox", dependencies=[Depends(ops)])
+async def sandbox(b: Sandbox, s: Service = Depends(svc)):
+    """Create a fresh failed delivery in the TMS sandbox and start its chat, for demos."""
+    if not config.TMS_API_KEY: raise HTTPException(409, "Set TMS_API_KEY first")
+    try: ndr = await s.client(config.TMS_API_KEY).create_test_ndr(b.reason, b.language)
+    except TmsError as e: raise HTTPException(502, f"TMS: {e}")
+    if not ndr: raise HTTPException(502, "The TMS did not return the new shipment")
+    cid, _ = await s.start(ndr, config.TMS_API_KEY, "eval")
+    return {"id": cid}
 
 @app.get("/api/ops/conversations/{cid}", dependencies=[Depends(ops)])
 async def detail(cid: str, s: Service = Depends(svc)):
@@ -163,3 +239,5 @@ async def ops_action(cid: str, b: Action, s: Service = Depends(svc)):
     except ValueError as e: raise HTTPException(422, str(e))
     except TmsError as e: raise HTTPException(502, f"TMS did not accept it: {e}")
     return {"ok": True}
+
+app.mount("/static", StaticFiles(directory=STATIC), name="static")

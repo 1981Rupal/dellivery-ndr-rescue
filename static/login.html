@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign in: NDR Rescue</title>
+<link rel="stylesheet" href="/static/base.css">
+<style>
+  body { min-height: 100dvh; display: grid; place-items: center; padding: 20px; background: var(--ink); }
+  form { width: min(380px, 100%); background: #fff; border-radius: 14px; padding: 32px; display: grid; gap: 14px; }
+  h1 { font-size: 24px; line-height: 1.2; color: var(--ink); }
+  p { color: var(--mute); }
+  label { font-weight: 500; }
+  .field { width: 100%; padding: 10px 12px; }
+  .btn { padding: 10px; }
+  #error { color: var(--bad); min-height: 1.5em; }
+</style>
+<form id="form">
+  <span class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8"/></svg></span>
+  <h1>NDR Rescue</h1>
+  <p>Dellivery's desk for failed deliveries.</p>
+  <label for="password">Password</label>
+  <input class="field" id="password" type="password" autocomplete="current-password" required autofocus>
+  <button class="btn main">Sign in</button>
+  <div id="error" role="alert"></div>
+</form>
+<script>
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    error.textContent = "";
+    try {
+      const r = await fetch("/api/login", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ password: password.value }),
+      });
+      if (r.ok) location.href = "/ops";
+      else error.textContent = r.status === 401 ? "That password is not right." : "Could not sign in. Please try again.";
+    } catch { error.textContent = "Could not reach the server. Please try again."; }
+  };
+</script>
+</html>

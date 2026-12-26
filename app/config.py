@@ -8,6 +8,8 @@ TMS_API_KEY = os.getenv("TMS_API_KEY", "")          # pilot tenant; empty = no p
 TMS_BACKOFF = float(os.getenv("TMS_BACKOFF", "0.4"))
 EVAL_HOOKS = os.getenv("EVAL_HOOKS", "0") == "1"
 OPS_PASSWORD = os.getenv("OPS_PASSWORD", "")        # empty = console locked
+CRON_SECRET = os.getenv("CRON_SECRET", "")          # Vercel sends it with scheduled calls; empty = off
+SERVERLESS = bool(os.getenv("VERCEL"))              # no background loops there; /api/cron/tick runs the jobs
 WEBHOOK_TOKEN = os.getenv("WEBHOOK_TOKEN", "")      # empty = webhook off
 POLL_SECONDS = int(os.getenv("POLL_SECONDS", "300"))
 REMINDER_MINUTES = int(os.getenv("REMINDER_MINUTES", "45"))

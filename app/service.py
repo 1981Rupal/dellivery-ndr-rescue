@@ -1,8 +1,6 @@
 """Orchestrator: joins NDR events, the agent, the TMS and the store."""
-import asyncio
 import hashlib
 import logging
-from collections import defaultdict
 from dataclasses import asdict
 from datetime import datetime
 from statistics import median
@@ -26,9 +24,10 @@ def digest(*parts: str) -> str: return hashlib.sha256("|".join(parts).encode()).
 class Service:
     def __init__(self, store: Store, http: httpx.AsyncClient, llm=None):
         self.store, self.http, self.llm = store, http, llm
-        self.locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)  # one message at a time per chat
 
-    def tms(self, conv: dict) -> TmsClient: return TmsClient(conv["tms_api_key"] or config.TMS_API_KEY, self.http)
+    def client(self, api_key: str) -> TmsClient: return TmsClient(api_key, self.http, self.store)
+    def tms(self, conv: dict) -> TmsClient: return self.client(conv["tms_api_key"] or config.TMS_API_KEY)
+    def chat(self, cid: str): return self.store.lock(f"chat:{cid}")   # one message at a time per chat
 
     # ---- conversations ----
     async def start(self, ndr: dict, api_key: str, channel: str) -> tuple[str, list[str]]:
@@ -49,7 +48,7 @@ class Service:
         return cid, [text]
 
     async def receive(self, cid: str, text: str) -> list[str]:
-        async with self.locks[cid]:
+        async with self.chat(cid):
             conv = self.store.get(cid)
             self.store.event(cid, "customer", text=text)
             self.store.update(cid, replied=True)
@@ -143,7 +142,7 @@ class Service:
     async def retry_pending(self):
         """Outcome unknown after all retries: try again later with the same key."""
         for w in self.store.run(sa.select(W).where(W.c.status == "pending")):
-            async with self.locks[w["conversation_id"]]:
+            async with self.chat(w["conversation_id"]):
                 now = self.store.one(sa.select(W).where(W.c.key == w["key"]))
                 if not now or now["status"] != "pending": continue
                 conv = self.store.get(w["conversation_id"])
@@ -155,12 +154,12 @@ class Service:
 
     # ---- ops ----
     async def takeover(self, cid: str, human: bool):
-        async with self.locks[cid]:              # waits for a reply in progress
+        async with self.chat(cid):              # waits for a reply in progress
             self.store.update(cid, mode="human" if human else "bot")
             self.store.event(cid, "takeover" if human else "release")
 
     async def ops_message(self, cid: str, text: str):
-        async with self.locks[cid]:
+        async with self.chat(cid):
             conv = self.store.get(cid)
             if self.opted_out(conv["tenant"], conv["ndr"], conv["channel"]): raise PermissionError("Customer opted out")
             if conv["mode"] != "human": raise PermissionError("Take over first")
@@ -168,7 +167,7 @@ class Service:
             self.store.update(cid)
 
     async def ops_action(self, cid: str, action: str, payload: dict):
-        async with self.locks[cid]:
+        async with self.chat(cid):
             conv = self.store.get(cid)
             if action == "reattempt":
                 if payload.get("date") not in [d.isoformat() for d in agent.valid_days(datetime.now(IST))] or payload.get("slot") not in agent.SLOT_CUTOFF:
@@ -184,17 +183,26 @@ class Service:
     async def ingest(self, ndr: dict):
         tenant = digest(config.TMS_API_KEY)[:16]
         pilot = (C.c.channel == "pilot", C.c.tenant == tenant)
-        if self.store.one(sa.select(C.c.id).where(*pilot, C.c.ndr_id == ndr["ndr_id"])): return
-        if self.store.one(sa.select(sa.func.count().label("n")).where(*pilot))["n"] >= config.MAX_CONTACTS: return
-        await self.start(ndr, config.TMS_API_KEY, "pilot")
+        known = sa.select(C.c.id).where(*pilot, C.c.ndr_id == ndr["ndr_id"])
+        if self.store.one(known) or self._full(): return
+        async with self.store.lock(f"ndr:{tenant}:{ndr['ndr_id']}"):   # webhook and poll may bring the same one
+            if not self.store.one(known): await self.start(ndr, config.TMS_API_KEY, "pilot")
+
+    def _full(self) -> bool:
+        tenant = digest(config.TMS_API_KEY)[:16]
+        q = sa.select(sa.func.count().label("n")).where(C.c.channel == "pilot", C.c.tenant == tenant)
+        return self.store.one(q)["n"] >= config.MAX_CONTACTS
 
     async def poll(self):
-        async for ndr in TmsClient(config.TMS_API_KEY, self.http).open_ndrs(pause=4): await self.ingest(ndr)
+        if self._full(): return      # do not spend the TMS quota on NDRs we will not contact
+        async for ndr in self.client(config.TMS_API_KEY).open_ndrs(pause=4):
+            await self.ingest(ndr)
+            if self._full(): return
 
     async def remind_due(self):
         due = ts() - config.REMINDER_MINUTES * 60
         for row in self.store.run(sa.select(C.c.id).where(C.c.stage != "closed", C.c.mode == "bot", C.c.updated_at < due)):
-            async with self.locks[row["id"]]:
+            async with self.chat(row["id"]):
                 conv = self.store.get(row["id"])
                 if conv["stage"] == "closed" or conv["mode"] != "bot" or conv["updated_at"] >= due: continue
                 if self.opted_out(conv["tenant"], conv["ndr"], conv["channel"]): continue
@@ -212,13 +220,14 @@ class Service:
         times = [r["resolved_at"] - r["created_at"] for r in rows if r["resolved_at"]]
         tin, tout = (sum(r["state"]["llm_tokens"][k] for r in rows) for k in (0, 1))
         cost = (tin * config.USD_IN + tout * config.USD_OUT) / 1e6 * config.USD_INR + n * config.MESSAGE_INR
-        by = {}
+        by, outcomes = {}, {}
         for r in rows:
             b = by.setdefault(r["reason"], [0, 0]); b[0] += 1; b[1] += r["outcome"] in RESCUED
+            outcomes[r["outcome"] or "open"] = outcomes.get(r["outcome"] or "open", 0) + 1
         return {"contacted": n, "replied": sum(r["replied"] for r in rows), "resolved": len(times), "rescued": saved,
                 "rescued_pct": round(100 * saved / n, 1) if n else None, "needs_ops": sum(r["needs_ops"] for r in rows),
                 "median_minutes_to_resolve": round(median(times) / 60, 1) if times else None,
-                "inr_per_rescue": round(cost / saved, 2) if saved else None, "by_reason": by}
+                "inr_per_rescue": round(cost / saved, 2) if saved else None, "by_reason": by, "outcomes": outcomes}
 
 
 class Port:
