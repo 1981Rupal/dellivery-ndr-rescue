@@ -127,9 +127,11 @@ async def _handle(s: State, text: str, ndr: dict, tms: Tms, llm, now: datetime) 
     if s.stage == "closed":
         # An address fix or prepaid switch books no slot, so a first slot may still follow.
         first_slot = "reattempt" in i and s.outcome in ("address_update", "prepaid") and "reattempt" not in s.written
-        if not first_slot: return _after_close(s, u)
+        # Cancelling a booked slot cannot double-book anyone, so it needs no person.
+        cancel = i & {"rto", "reattempt", "address"} == {"rto"} and s.outcome in ("reattempt", "address_update")
+        if not first_slot and not cancel: return _after_close(s, u)
 
-    if s.stage == "confirm" and i == {"yes"}: return await _execute(s, ndr, tms)
+    if s.stage == "confirm" and (i == {"yes"} or _reaffirms(s, u, text)): return await _execute(s, ndr, tms, now)
     if s.stage == "confirm" and i == {"no"}:
         s.stage, s.asked = "open", "address" if s.proposal == "address_update" else None
         return say("ask_change", lang)
@@ -138,6 +140,8 @@ async def _handle(s: State, text: str, ndr: dict, tms: Tms, llm, now: datetime) 
     if "address" in i:
         for k in ("line1", "landmark", "pincode"):
             if getattr(u, k) is not None: s.draft[k] = getattr(u, k)
+        if u.day: s.draft["day"] = u.day.isoformat()
+        if u.slot: s.draft["slot"] = u.slot
         return await _address(s, tms)
     if "rto" in i and "reattempt" in i:
         s.stage = "open"
@@ -166,6 +170,17 @@ async def _handle(s: State, text: str, ndr: dict, tms: Tms, llm, now: datetime) 
     elif ndr["reason_code"] == "CUSTOMER_REFUSED": question = say("ask_keep", lang)
     else: question = _slot(s, now)
     return say("redirect", lang, brand=ndr["brand"]) + " " + question
+
+
+def _reaffirms(s: State, u: nlu.Understanding, text: str) -> bool:
+    """"Haan bhej do", "yes cancel it", "yes, tomorrow evening": a yes that repeats
+    the proposal. Any new detail makes it a change, which is read back again."""
+    if not re.match(r"\W*(?:yes|yep|yeah|ok|okay|sure|ha+n?|haanji|ji|sahi|हाँ|हां|जी|ஆம்|ஆமாம்|சரி)(?!\w)", text, re.I): return False
+    core = u.intents - {"yes", "want"}
+    if core - {s.proposal}: return False
+    if u.day and u.day.isoformat() != s.draft.get("day"): return False
+    if u.slot and u.slot != s.draft.get("slot"): return False
+    return bool(core) or ("want" in u.intents and s.proposal != "rto")
 
 
 def _use_context(s: State, u: nlu.Understanding, text: str) -> None:
@@ -237,7 +252,7 @@ def _readback(s: State) -> str:
     return say(f"confirm_{s.proposal}", s.language, **_values(s))
 
 
-async def _execute(s: State, ndr: dict, tms: Tms) -> str:
+async def _execute(s: State, ndr: dict, tms: Tms, now: datetime) -> str:
     d = s.draft
     payload = {"reattempt": lambda: {"date": d["day"], "slot": d["slot"]},
                "address_update": lambda: {k: d.get(k) for k in ("line1", "landmark", "pincode")}
@@ -246,7 +261,9 @@ async def _execute(s: State, ndr: dict, tms: Tms) -> str:
     except TmsError: return _handoff(s)          # never claim success we do not have
     s.stage, s.outcome = "closed", s.proposal
     s.written.append(s.proposal)
+    asked_for_slot = s.proposal == "address_update" and ("day" in d or "slot" in d) and "reattempt" not in s.written
     done = say(f"done_{s.proposal}", s.language, **_values(s))
+    if asked_for_slot: return done + " " + _slot(s, now)   # they gave a time along with the address
     return done + (" " + say("warm", s.language) if s.tone == "warm" else "")
 
 

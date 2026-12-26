@@ -103,3 +103,31 @@ def test_rate_limiter_never_exceeds_window():
         for _ in range(95): await rl.acquire(); stamps.append(t[0])
     asyncio.run(go())
     assert all(b - a >= 60 for a, b in zip(stamps, stamps[30:]))
+
+
+@pytest.mark.parametrize("reason,turns,want", [
+    ("CUSTOMER_NOT_REACHABLE", ["tomorrow evening", "yes, thanks a lot"], [("reattempt", "2026-12-29", "evening")]),
+    ("CUSTOMER_NOT_REACHABLE", ["kal shaam", "haan bhej do"], [("reattempt", "2026-12-29", "evening")]),
+    ("CUSTOMER_NOT_REACHABLE", ["tomorrow evening", "yes but morning"], []),
+    ("CUSTOMER_NOT_REACHABLE", ["tomorrow evening", "yes but morning", "y"], [("reattempt", "2026-12-29", "morning")]),
+    ("CUSTOMER_NOT_REACHABLE", ["order nahi chahiye mujhe", "haan cancel karo"], [("rto",)]),
+    ("CUSTOMER_NOT_REACHABLE", ["cancel it", "yes I want it"], []),
+    ("CUSTOMER_NOT_REACHABLE", ["Can you come between 2 and 5 tomorrow?", "yes"], [("reattempt", "2026-12-29", "afternoon")]),
+    ("CUSTOMER_NOT_REACHABLE", ["day after tmrw mrng", "yep"], [("reattempt", "2026-12-30", "morning")]),
+    ("CUSTOMER_NOT_REACHABLE", ["next week", "ok"], []),
+    ("CUSTOMER_NOT_REACHABLE", ["tomorrow evening", "yes", "actually cancel it", "yes"], [("reattempt", "2026-12-29", "evening"), ("rto",)]),
+    ("CUSTOMER_NOT_REACHABLE", ["tomorrow evening", "yes", "make it morning", "yes"], [("reattempt", "2026-12-29", "evening")]),
+    ("CUSTOMER_NOT_REACHABLE", ["எனக்கு மெசேஜ் அனுப்பாதீங்க"], [("opt_out",)]),
+    ("CUSTOMER_REFUSED", ["I didn't order this but ok deliver it tomorrow evening", "yes"], [("reattempt", "2026-12-29", "evening")]),
+    ("CUSTOMER_REFUSED", ["haan chahiye", "kal dopahar", "ha sahi hai"], [("reattempt", "2026-12-29", "afternoon")]),
+    ("COD_NOT_READY", ["online nahi karna, cash dunga parso shaam", "haan"], [("reattempt", "2026-12-30", "evening")]),
+    ("ADDRESS_ISSUE", ["My address is Flat 9, Lake View, Baner Road, opposite Cafe Goodluck, Pune - 411045. Deliver tomorrow evening", "yes", "yes"],
+     [("address_update", "Flat 9, Lake View, Baner Road", "Cafe Goodluck", "411045"), ("reattempt", "2026-12-29", "evening")]),
+    ("ADDRESS_ISSUE", ["House 14, MG Road, near SBI, 560038", "no, pincode is 560001", "yes"], [("address_update", "House 14, MG Road", "SBI", "560001")]),
+])
+def test_messy_conversations(reason, turns, want):
+    _, tms, _ = chat(*turns, reason_code=reason)
+    assert [(a, *p.values()) for a, p in tms.writes] == want
+
+def test_street_abuse_closes_politely():
+    assert chat("mc bc chor company")[0].outcome == "abuse"

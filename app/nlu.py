@@ -19,11 +19,11 @@ HINGLISH = rx(r"hai|haan|han|nahi|nahin|kal|parso|aaj|mein|karo|kar|bhej|bhejo|c
               r"ke paas|ghar|tha|mera|maine|toh|phir|aao|subah|shaam|dopahar|theek|sahi|batao|accha|ek|bhai|bhaiya|kyun|mat|tum")
 OPT_OUT = rx(r"unsubscribe|opt ?out|(?:stop|don'?t|do not|never) (?:\w+ ){0,2}?(?:messag\w*|text\w*|contact\w*|whatsapp\w*)(?: me)?|"
              r"(?:message|msg|messages) (?:mat|band|na) (?:karo|kar|karna|bhejo|bhejna)|(?:message|msg) bhejna band|stop bhejna|bhejna band",
-             r"(?:मैसेज|संदेश) (?:मत|बंद|ना)|(?:மெசேஜ்|செய்தி)\S* (?:அனுப்பாதீர்|அனுப்ப வேண்டாம்|நிறுத்)")
+             r"(?:मैसेज|संदेश) (?:मत|बंद|ना)|(?:மெசேஜ்|செய்தி)\S* (?:அனுப்பாதீ|அனுப்ப வேண்டாம்|நிறுத்)")
 STOP_ONLY = re.compile(r"^\W*(?:please\s+)?(?:stop|स्टॉप|रोको|बंद करो|ஸ்டாப்|நிறுத்து|நிறுத்துங்கள்)(?:\s+(?:please|all|it|now))?\W*$", re.I)
 ABUSE = rx(r"useless|idiots?|stupid|worst|go to hell|bloody|fuck\w*|shit|bastards?|scam(?:mers)?|fraud|pagal|bekaa?r|"
-           r"dimaag mat|bakwas|kutt[ae]|kamin[ae]|chutiya|bhenchod|madarchod|wasting my time|baar baar",
-           r"बेकार|परेशान मत|पागल|बकवास|कमीन|कुत्त|பயனற்ற|தொல்லை|முட்டாள்|மோசமான")
+           r"mc|bc|chor|saal[ae]|harami|nonsense|rubbish|pathetic|cheat(?:er)?s?|dimaag mat|bakwas|kutt[ae]|kamin[ae]|chutiya|bhenchod|madarchod|wasting my time|baar baar",
+           r"बेकार|परेशान मत|पागल|बकवास|कमीन|कुत्त|चोर|हरामी|பயனற்ற|தொல்லை|முட்டாள்|மோசமான")
 PROMISE = rx(r"discount|refund|cash ?back|coupon|\d+ ?% off|free delivery|offer do|kam karo price|compensation",
              r"छूट|रिफंड|रिफ़ंड|डिस्काउंट|தள்ளுபடி|ரீஃபண்ட்|பணத்தைத் திரும்ப")
 RTO = rx(r"(?:never|didn'?t|did not|haven'?t|not) (?:order|ordered|place|placed)\b|cancel\w*|return (?:it|this|the)|take it back|"
@@ -33,8 +33,8 @@ RTO = rx(r"(?:never|didn'?t|did not|haven'?t|not) (?:order|ordered|place|placed)
 KEEP = rx(r"(?:don'?t|do not|never) (?:cancel|return)|cancel (?:mat|na)|wapa?s mat|not cancel", r"रद्द मत|வேண்டாம் ரத்து")
 PREPAID = rx(r"online|upi|gpay|google pay|phonepe|paytm|prepaid|payment link|pay (?:now|by card)|card|net ?banking",
              r"ऑनलाइन|यूपीआई|லிங்க்|ஆன்லை|யுபிஐ")
-YES = re.compile(r"^\W*(?:(?:yes|yep|yeah|yup|ok|okay|correct|right|confirm|confirmed|sure|perfect|done|fine|haan?|haanji|ji|sahi|theek|thik|"
-                 r"hai|bilkul|that'?s|it'?s|is|please|sir|thanks|thank you|aama|aamam|sari|हाँ|हां|जी|सही|ठीक|है|बिल्कुल|ஆம்|ஆமாம்|சரி|சரிதான்|👍)\W*)+$", re.I)
+YES = re.compile(r"^\W*(?:(?:yes|y|ya|ha|yep|yeah|yup|ok|okay|correct|right|confirm|confirmed|sure|perfect|done|fine|haan?|haanji|ji|sahi|theek|thik|"
+                 r"hai|bilkul|that'?s|it'?s|is|please|sir|thanks|thank you|a lot|so much|very much|dhanyavaad|shukriya|धन्यवाद|நன்றி|aama|aamam|sari|हाँ|हां|जी|सही|ठीक|है|बिल्कुल|ஆம்|ஆமாம்|சரி|சரிதான்|👍)\W*)+$", re.I)
 NO = rx(r"no|nope|nahi|nahin|wrong|incorrect|galat|not correct|illa", r"^नहीं|गलत|^இல்லை|தவறு")
 WANT = rx(r"yes i want|i want it|i still want|chahiye|send it|deliver|re-?deliver|bhej ?do|bhejo", r"चाहिए|भेज|வேண்டும்|அனுப்ப")
 
@@ -55,10 +55,14 @@ WEEKDAYS = [rx(l, n) for l, n in [
     ("sunday|raviva+r|itva+r", "रविवार|इतवार|ஞாயிற்று|ஞாயிறு")]]
 MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
 SLOTS = {
-    "morning": rx(r"morning|subah|subeh|kaalai", r"सुबह|காலை"),
+    "morning": rx(r"morning|mrng|morn|subah|subeh|kaalai", r"सुबह|காலை"),
     "afternoon": rx(r"afternoon|noon|lunch|dopahar|dopaher|madhiyam|mathiyam", r"दोपहर|மதியம்|பிற்பகல்"),
-    "evening": rx(r"evening|tonight|night|shaa?m|raat|maalai", r"शाम|रात|மாலை|இரவு"),
+    "evening": rx(r"evening|evng|eve|tonight|night|shaa?m|raat|maalai", r"शाम|रात|மாலை|இரவு"),
 }
+RANGE = re.compile(r"\b(?:between|after|from|by)\s+(\d{1,2})\b(?!\s*(?:am|days?|din))", re.I)
+NEXT_WEEK = rx(r"next week|agle hafte|agle week", r"अगले हफ्ते|अगले सप्ताह|அடுத்த வாரம்")
+CONTRAST = re.compile(r"\b(?:but|lekin|magar)\b|लेकिन|मगर|ஆனால்", re.I)
+CITY_TAIL = re.compile(r"[\s,.-]*\b(?:bengaluru|bangalore|chennai|coimbatore|delhi|hyderabad|jaipur|lucknow|mumbai|patna|pune)\b[\s,.-]*$", re.I)
 CLOCK = re.compile(r"\b(\d{1,2})(?::\d\d)?\s*(am|pm|baje)\b", re.I)
 HOUSE = re.compile(r"\b(?:flat|house|plot|door|h\.?\s?no\.?|makaan|block|villa|shop|room|[a-z]\s?-\s?\d+|\d+[a-z]?\s*[,/])", re.I)
 PIN = re.compile(r"(?<![\d+])(\d{3}\s?\d{3}|\d{4,8})(?!\d)")
@@ -93,6 +97,7 @@ def parse_day(text: str, today: date) -> date | None:
     found = None
     for clause in re.split(r"[,.;।!?]|\bbut\b|\blekin\b", text):
         if PAST.search(clause): continue
+        if NEXT_WEEK.search(clause): found = today + timedelta(7); continue
         for offset, pattern in DAYS:
             if pattern.search(clause):
                 found = today + timedelta(offset); break
@@ -120,6 +125,10 @@ def parse_slot(text: str) -> str | None:
         h = int(m[1]) % 12
         if m[2].lower() == "pm" or (m[2].lower() == "baje" and h < 8): h += 12
         return "morning" if h < 12 else "afternoon" if h < 16 else "evening"
+    m = RANGE.search(text)
+    if m and not hits:
+        h = int(m[1]) % 12 + (12 if int(m[1]) % 12 < 8 else 0)   # couriers do not come at 2 am
+        return "morning" if h < 12 else "afternoon" if h < 16 else "evening"
     return None
 
 
@@ -138,6 +147,7 @@ def parse_address(text: str) -> tuple[str | None, str | None, str | None]:
     if HOUSE.search(text):
         line1 = re.sub(r"\s+", " ", LEAD_IN.sub("", text, count=1))
         line1 = re.sub(r"(?:\s*,\s*)+", ", ", line1).strip(" ,.-।:")
+        line1 = CITY_TAIL.sub("", line1)     # the TMS takes the city separately
         if not re.search(r"\d", line1): line1 = None
     return line1 or None, landmark, pin
 
@@ -151,7 +161,20 @@ def understand(text: str, today: date, expecting_address: bool = False) -> Under
     if YES.match(text):
         u.intents, u.confident = {"yes"}, True
         return u
-    line1, landmark, pin = parse_address(text)
+    # "I didn't order this but deliver it tomorrow": the last clause is the decision.
+    parts = CONTRAST.split(text)
+    if len(parts) > 1 and RTO.search(text):
+        last = understand(parts[-1], today)
+        if last.confident and last.intents & {"reattempt", "rto"}:
+            last.language = u.language
+            return last
+    # Separate "Deliver tomorrow evening." from the address sentence around it.
+    sentences = re.split(r"(?<=[^\W\d_]{3})[.!?]\s+|(?<=\d{6})[.!?]\s+|।", text)
+    timing = [x for x in sentences if WANT.search(x) and not PIN.search(x) and (parse_day(x, today) or parse_slot(x))]
+    if timing and len(timing) < len(sentences):
+        when = " , ".join(timing)
+        u.day, u.slot = parse_day(when, today), parse_slot(when)
+    line1, landmark, pin = parse_address(". ".join(x for x in sentences if x not in timing) if u.day or u.slot else text)
     if line1 or landmark or pin:
         u.line1, u.landmark, u.pincode = line1, landmark, pin
         u.intents.add("address")
@@ -160,6 +183,7 @@ def understand(text: str, today: date, expecting_address: bool = False) -> Under
         u.day, u.slot = parse_day(text, today), parse_slot(text)
         if u.day and not u.slot and OFF_TOPIC.search(text) and not WANT.search(text): u.day = None
         if u.day or u.slot: u.intents.add("reattempt")
+    elif u.intents == {"address"} and (u.day or u.slot): pass   # kept; the agent asks for it after the address
     keep = bool(KEEP.search(text))
     if RTO.search(text) and not keep: u.intents.add("rto")
     if PREPAID.search(text): u.intents.add("prepaid")

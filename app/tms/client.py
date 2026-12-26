@@ -22,6 +22,7 @@ class TmsClient:
     @staticmethod
     def _items(body) -> list[dict]:
         if isinstance(body, list): return body
+        if "awb" in body: return [body]
         return next((v for v in body.values() if isinstance(v, list)), [])
 
     async def ndr(self, awb: str) -> dict | None:
@@ -41,7 +42,9 @@ class TmsClient:
         except TmsError as e:
             if e.status in (400, 404, 422): return False
             raise
-        return body.get("serviceable") is True
+        flags = [v for k, v in body.items() if "servic" in k.lower() and isinstance(v, bool)]
+        if not flags: raise TmsError("unexpected pincode response")   # do not guess: a person checks
+        return flags[0]
 
     async def write(self, action: str, ndr: dict, payload: dict, key: str) -> None:
         path, body = {
