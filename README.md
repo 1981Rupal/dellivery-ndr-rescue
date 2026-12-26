@@ -71,8 +71,6 @@ The rules score 300 of 300 on the samples with no LLM calls. They were tuned on 
 3. Under **Storage**, add Neon in Singapore, which sets `DATABASE_URL`. Then redeploy.
 4. Check it: `python scripts/smoke.py https://your-app.vercel.app`
 
-The `Dockerfile` runs the same app on any other host.
-
 ## AI usage log
 AI tools were allowed, and most of this code was written with one.
 
