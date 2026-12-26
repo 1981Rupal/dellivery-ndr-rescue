@@ -1,0 +1,4 @@
+{
+  "Wakefit": {"tone": "warm"},
+  "Lenskart Lite": {"allowed_actions": ["reattempt", "address_update", "rto"]}
+}

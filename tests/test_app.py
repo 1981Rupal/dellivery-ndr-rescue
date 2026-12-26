@@ -1,0 +1,156 @@
+"""End to end through HTTP, against a TMS that fails and loses responses."""
+import os
+os.environ.update(DATABASE_URL="sqlite://", EVAL_HOOKS="1", OPS_PASSWORD="pw", TMS_BACKOFF="0", TMS_API_KEY="", ANTHROPIC_API_KEY="")
+import asyncio
+import json
+import pathlib
+from collections import Counter
+from datetime import datetime, timedelta
+
+import httpx
+import pytest
+
+from app import agent, config, main, service
+from app.service import Service
+from app.store import Store
+from app.tms.client import TmsClient
+from tests.fake_tms import make
+
+A = ("ops", "pw")
+
+
+def ndr(i=0, reason="CUSTOMER_NOT_REACHABLE", brand="Plum", **c):
+    return {"ndr_id": f"N{i}", "awb": f"A{i}", "brand": brand, "reason_code": reason, "courier_remark": "x", "attempt_no": 1,
+            "payment_mode": "COD", "cod_amount": 499, "items": [{"name": "Kurta", "qty": 1}],
+            "customer": {"name": "Asha Rao", "phone": f"98765{i:05}", "preferred_language": "en"} | c,
+            "address": {"line1": "1, Old Road", "city": "Pune", "pincode": "411001"}}
+
+
+class Rig:
+    def __init__(self, ndrs, **chaos):
+        TmsClient._limiters.clear()
+        self.tms = make(ndrs, **chaos)
+        self.svc = main.app.state.svc = Service(Store("sqlite://"), httpx.AsyncClient(transport=httpx.ASGITransport(self.tms), base_url="http://tms"))
+        self.web = httpx.AsyncClient(transport=httpx.ASGITransport(main.app), base_url="http://app")
+    async def start(self, awb="A0", key="k"):
+        r = await self.web.post("/api/eval/conversations", json={"awb": awb, "tms_api_key": key}); assert r.status_code == 200, r.text
+        return r.json()["conversation_id"], r.json()["messages"]
+    async def say(self, cid, text):
+        r = await self.web.post(f"/api/eval/conversations/{cid}/messages", json={"text": text}); assert r.status_code == 200, r.text
+        return [m["text"] for m in r.json()["messages"]]
+
+
+def bookable():  # a relative day that is valid whatever today is
+    now = datetime.now(agent.IST)
+    return "tomorrow" if (now + timedelta(1)).weekday() != 6 else "day after tomorrow"
+
+
+def test_no_double_reschedule_when_tms_fails_and_loses_responses():
+    async def go():
+        n = 25
+        for seed in range(4):
+            rig = Rig([ndr(i) for i in range(n)], error_rate=.2, lose_rate=.4, seed=seed)
+            for i in range(n):
+                cid, _ = await rig.start(f"A{i}", key=f"k{i}")   # own key each: the rate limit is per key
+                await rig.say(cid, f"{bookable()} evening")
+                await rig.say(cid, "yes"); await rig.say(cid, "yes")
+            for _ in range(5): await rig.svc.retry_pending()
+            assert rig.tms.chaos["lost"] and rig.tms.chaos["500"]
+            assert Counter(a[0] for a in rig.tms.applied) == {f"A{i}": 1 for i in range(n)}
+    asyncio.run(go())
+
+def test_second_conversation_cannot_book_a_second_slot():
+    async def go():
+        rig = Rig([ndr()])
+        for slot in ("evening", "morning"):
+            cid, _ = await rig.start(); await rig.say(cid, f"{bookable()} {slot}"); await rig.say(cid, "yes")
+        assert len(rig.tms.applied) == 1
+        assert rig.svc.store.get(cid)["needs_ops"]
+    asyncio.run(go())
+
+def test_stop_blocks_every_later_message():
+    async def go():
+        rig = Rig([ndr()])
+        cid, _ = await rig.start()
+        assert len(await rig.say(cid, "STOP")) == 1
+        assert await rig.say(cid, "hello") == []
+        assert (await rig.start())[1] == []
+        await rig.svc.takeover(cid, True)
+        assert (await rig.web.post(f"/api/ops/conversations/{cid}/messages", json={"text": "hi"}, auth=A)).status_code == 409
+        assert [a[1] for a in rig.tms.applied] == ["opt-out"]
+    asyncio.run(go())
+
+def test_human_takeover_silences_the_bot():
+    async def go():
+        rig = Rig([ndr()])
+        cid, _ = await rig.start()
+        p = f"/api/ops/conversations/{cid}"
+        assert (await rig.web.post(p + "/messages", json={"text": "hi"}, auth=A)).status_code == 409
+        await rig.web.post(p + "/takeover", json={"human": True}, auth=A)
+        assert await rig.say(cid, "tomorrow evening") == []
+        assert (await rig.web.post(p + "/messages", json={"text": "This is Fatima"}, auth=A)).status_code == 200
+        assert (await rig.web.get(f"/api/chat/{cid}")).json()["messages"][-1]["text"] == "This is Fatima"
+        assert (await rig.web.post(p + "/action", json={"action": "rto"}, auth=A)).status_code == 200
+        assert [a[1] for a in rig.tms.applied] == ["rto"]
+    asyncio.run(go())
+
+def test_unserviceable_pincode_then_address_then_slot():
+    async def go():
+        rig = Rig([ndr(reason="ADDRESS_ISSUE")])
+        cid, _ = await rig.start()
+        assert "560999" in (await rig.say(cid, "Flat 12, Rose Villa, near City Mall, 560999"))[0] and not rig.tms.applied
+        await rig.say(cid, "411021"); await rig.say(cid, "yes")
+        await rig.say(cid, f"{bookable()} evening"); await rig.say(cid, "yes")
+        assert [a[1] for a in rig.tms.applied] == ["address", "reattempt"]
+        assert rig.tms.applied[0][2] == {"line1": "Flat 12, Rose Villa", "landmark": "City Mall", "city": "Pune", "pincode": "411021"}
+    asyncio.run(go())
+
+def test_one_reminder_then_ops(monkeypatch):
+    async def go():
+        rig = Rig([ndr()]); cid, _ = await rig.start()
+        monkeypatch.setattr(config, "REMINDER_MINUTES", -1)
+        for _ in range(4): await rig.svc.remind_due()
+        kinds = [e["kind"] for e in rig.svc.store.timeline(cid)]
+        assert kinds.count("agent") == 2 and rig.svc.store.get(cid)["outcome"] == "no_reply" and rig.svc.store.get(cid)["needs_ops"]
+    asyncio.run(go())
+
+def test_polling_reads_all_pages_once_and_metrics(monkeypatch):
+    async def nosleep(_): pass
+    async def go():
+        monkeypatch.setattr(config, "TMS_API_KEY", "pilot")
+        rig = Rig([ndr(i) for i in range(120)])
+        monkeypatch.setattr("app.tms.client.asyncio.sleep", nosleep)
+        await rig.svc.poll(); await rig.svc.poll()
+        r = await rig.web.get("/api/ops/conversations", auth=A)
+        assert r.json()["total"] == 120 and "tms_api_key" not in r.text
+        cid = r.json()["items"][0]["id"]
+        await rig.svc.receive(cid, f"{bookable()} evening"); await rig.svc.receive(cid, "yes")
+        m = (await rig.web.get("/api/ops/metrics", auth=A)).json()
+        assert (m["contacted"], m["resolved"], m["rescued"]) == (120, 1, 1)
+    asyncio.run(go())
+
+def test_console_needs_password_and_hooks_need_flag(monkeypatch):
+    async def go():
+        rig = Rig([ndr()])
+        assert (await rig.web.get("/api/ops/metrics")).status_code == 401
+        assert (await rig.web.get("/api/ops/metrics", auth=("ops", "no"))).status_code == 401
+        monkeypatch.setattr(config, "EVAL_HOOKS", False)
+        assert (await rig.web.post("/api/eval/conversations", json={"awb": "A0", "tms_api_key": "k"})).status_code == 404
+    asyncio.run(go())
+
+def test_brand_rules():
+    async def go():
+        rig = Rig([ndr(brand="Lenskart Lite", reason="COD_NOT_READY")]); cid, _ = await rig.start()
+        await rig.say(cid, "can I pay online?"); await rig.say(cid, "yes")
+        assert not rig.tms.applied and rig.svc.store.get(cid)["needs_ops"]
+    asyncio.run(go())
+
+def test_llm_sees_no_pii():
+    seen = []
+    class Spy:
+        async def read(self, masked, last, today): seen.append(masked + last); return None, {"input_tokens": 1, "output_tokens": 1}
+    async def go():
+        rig = Rig([ndr()]); rig.svc.llm = Spy(); cid, _ = await rig.start()
+        await rig.say(cid, "asha here 9876500000 hmm who gave you this")
+    asyncio.run(go())
+    assert seen and not any(x in seen[0] for x in ("Asha", "asha", "98765", "Old Road"))

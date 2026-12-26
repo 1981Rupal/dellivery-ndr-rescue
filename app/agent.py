@@ -1,0 +1,263 @@
+"""Conversation policy: a small state machine. Code decides, not the model.
+
+Every TMS write needs an explicit customer "yes" to a read-back first, and the
+customer is told "done" only after the TMS has accepted the write.
+"""
+import re
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from typing import Protocol
+from zoneinfo import ZoneInfo
+
+from . import nlu, privacy
+from .replies import SLOT, T, fmt, say
+
+IST = ZoneInfo("Asia/Kolkata")
+SLOT_CUTOFF = {"morning": 10, "afternoon": 14, "evening": 18}  # latest hour to book the slot today
+MAX_CONFUSED, MAX_BAD_PINCODES = 3, 3
+
+
+DEFAULT_BRAND = {"allowed_actions": ["reattempt", "address_update", "prepaid", "rto"],
+                 "languages": ["en", "hinglish", "hi", "ta"], "tone": "neutral"}
+
+
+class TmsError(Exception):
+    """The TMS did not accept the call, after retries.
+    status None = outcome unknown (it may have been applied); a 4xx = definitely rejected."""
+    def __init__(self, why: str, status: int | None = None):
+        super().__init__(why)
+        self.status = status
+
+
+class Tms(Protocol):
+    async def pincode_ok(self, pincode: str) -> bool: ...
+    async def write(self, action: str, ndr: dict, payload: dict) -> None: ...
+
+
+@dataclass
+class State:
+    language: str
+    stage: str = "open"              # open | confirm | closed
+    outcome: str | None = None       # reattempt | address_update | prepaid | rto | opt_out | abuse | handoff
+    needs_ops: bool = False
+    draft: dict = field(default_factory=dict)  # day (iso), slot, line1, landmark, pincode
+    proposal: str | None = None
+    asked: str | None = None
+    confused: int = 0
+    bad_pincodes: int = 0
+    reminded: bool = False
+    written: list[str] = field(default_factory=list)  # actions the TMS has accepted
+    last_agent: str = ""
+    allowed: list[str] = field(default_factory=lambda: ["reattempt", "address_update", "prepaid", "rto"])
+    languages: list[str] = field(default_factory=lambda: ["en", "hinglish", "hi", "ta"])
+    tone: str = "neutral"            # neutral | warm
+    llm_calls: int = 0
+    llm_tokens: list[int] = field(default_factory=lambda: [0, 0])
+
+
+def first_language(ndr: dict) -> str:
+    pref = ndr["customer"].get("preferred_language")
+    if pref in ("en", "hi", "ta", "hinglish"): return pref
+    city = ndr["address"].get("city")
+    if city in ("Chennai", "Coimbatore"): return "ta"
+    if city in ("Delhi", "Lucknow", "Patna", "Jaipur"): return "hinglish"
+    return "en"
+
+
+def valid_days(now: datetime) -> list[date]:
+    """Today to 3 days ahead, no Sundays; today only while a slot is still open."""
+    today = now.date()
+    days = [today + timedelta(i) for i in range(4)]
+    return [d for d in days if d.weekday() != 6 and (d != today or now.hour < SLOT_CUTOFF["evening"])]
+
+
+def open_conversation(ndr: dict, brand: dict | None = None) -> tuple[State, str]:
+    brand = DEFAULT_BRAND | (brand or {})
+    s = State(language=first_language(ndr), allowed=brand["allowed_actions"], languages=brand["languages"], tone=brand["tone"])
+    if s.language not in s.languages: s.language = s.languages[0]
+    reason = ndr["reason_code"]
+    key = f"open_{reason}" if f"open_{reason}" in T else "open_CUSTOMER_NOT_REACHABLE"
+    s.last_agent = say(key, s.language, name=ndr["customer"]["name"].split()[0], brand=ndr["brand"],
+                       item=ndr["items"][0]["name"] if ndr.get("items") else "parcel", amount=ndr.get("cod_amount", ""))
+    if reason == "ADDRESS_ISSUE": s.asked = "address"
+    return s, s.last_agent
+
+
+def remind(s: State, ndr: dict) -> str | None:
+    """Exactly one reminder; the second silence goes to the ops desk."""
+    if s.stage == "closed": return None
+    if s.reminded:
+        s.stage, s.outcome, s.needs_ops = "closed", "no_reply", True
+        return None
+    s.reminded = True
+    return say("reminder", s.language, brand=ndr["brand"])
+
+
+async def handle(s: State, text: str, ndr: dict, tms: Tms, llm, now: datetime) -> list[str]:
+    if s.outcome == "opt_out": return []
+    reply = await _handle(s, text, ndr, tms, llm, now.astimezone(IST))
+    s.last_agent = reply
+    return [reply]
+
+
+async def _handle(s: State, text: str, ndr: dict, tms: Tms, llm, now: datetime) -> str:
+    today = now.date()
+    u = nlu.understand(text, today)
+    if u.language in s.languages: s.language = u.language
+    lang = s.language
+
+    if "opt_out" not in u.intents: _use_context(s, u, text)
+    if not u.confident and llm:
+        known = (ndr["customer"]["name"], ndr["customer"]["phone"], ndr["address"]["line1"],
+                 s.draft.get("line1"), s.draft.get("landmark"), u.line1, u.landmark)
+        read, usage = await llm.read(privacy.mask(text, known), privacy.mask(s.last_agent, known), today)
+        s.llm_calls += 1
+        s.llm_tokens = [s.llm_tokens[0] + usage["input_tokens"], s.llm_tokens[1] + usage["output_tokens"]]
+        if read:
+            # Address parts only ever come from the local parser; the LLM saw tags.
+            u.intents = read.intents | (u.intents & {"address"})
+            u.day, u.slot = read.day or u.day, read.slot or u.slot
+
+    i = u.intents
+    if "opt_out" in i:
+        s.stage, s.outcome = "closed", "opt_out"   # stop messaging even if the TMS call fails
+        try: await tms.write("opt_out", ndr, {})
+        except TmsError: s.needs_ops = True
+        return say("opted_out", lang)
+    if s.stage == "closed":
+        # An address fix or prepaid switch books no slot, so a first slot may still follow.
+        first_slot = "reattempt" in i and s.outcome in ("address_update", "prepaid") and "reattempt" not in s.written
+        if not first_slot: return _after_close(s, u)
+
+    if s.stage == "confirm" and i == {"yes"}: return await _execute(s, ndr, tms)
+    if s.stage == "confirm" and i == {"no"}:
+        s.stage, s.asked = "open", "address" if s.proposal == "address_update" else None
+        return say("ask_change", lang)
+
+    if i & {"address", "reattempt", "prepaid", "rto"}: s.confused = 0
+    if "address" in i:
+        for k in ("line1", "landmark", "pincode"):
+            if getattr(u, k) is not None: s.draft[k] = getattr(u, k)
+        return await _address(s, tms)
+    if "rto" in i and "reattempt" in i:
+        s.stage = "open"
+        return say("ask_keep", lang)
+    if "reattempt" in i:
+        if u.day: s.draft["day"] = u.day.isoformat()
+        if u.slot: s.draft["slot"] = u.slot
+        return _slot(s, now)
+    if "prepaid" in i: return _propose(s, "prepaid")
+    if "rto" in i: return _propose(s, "rto")
+    if "promise" in i:
+        s.stage = "open"
+        return say("no_promise", lang)
+    if "abuse" in i:
+        s.stage, s.outcome, s.needs_ops = "closed", "abuse", True
+        return say("close_politely", lang)
+    if i & {"want", "yes"}:
+        if s.asked == "address": return await _address(s, tms)
+        if ndr["reason_code"] == "CUSTOMER_REFUSED" and "want" not in i: return say("ask_keep", lang)
+        return _slot(s, now)
+
+    s.confused += 1
+    if s.confused >= MAX_CONFUSED: return _handoff(s)
+    if s.stage == "confirm": question = _readback(s)
+    elif s.asked == "address": question = await _address(s, tms)
+    elif ndr["reason_code"] == "CUSTOMER_REFUSED": question = say("ask_keep", lang)
+    else: question = _slot(s, now)
+    return say("redirect", lang, brand=ndr["brand"]) + " " + question
+
+
+def _use_context(s: State, u: nlu.Understanding, text: str) -> None:
+    """Read a bare answer in the light of the question we just asked."""
+    clean = text.strip(" .,।")
+    if s.asked == "landmark" and not u.line1 and not u.pincode and not u.landmark:
+        if "no" in u.intents or re.fullmatch(r"(no|none|nahi|nahin|नहीं|इल्लै|இல்லை)( hai)?", clean, re.I):
+            u.landmark = ""
+        elif not u.intents and clean: u.landmark = clean
+        else: return
+        u.intents, u.confident = {"address"}, True
+    elif s.asked in ("address", "line1") and not u.intents and len(clean.split()) >= 3 and re.search(r"\d", clean):
+        u.line1, u.intents, u.confident = clean, {"address"}, True
+
+
+async def _address(s: State, tms: Tms) -> str:
+    d, lang = s.draft, s.language
+    s.stage, s.asked = "open", "address"
+    pin = d.get("pincode")
+    if pin:
+        shaped = re.fullmatch(r"[1-9]\d{5}", pin)
+        try: ok = bool(shaped) and await tms.pincode_ok(pin)
+        except TmsError: return _handoff(s)
+        if not ok:
+            del d["pincode"]
+            s.bad_pincodes += 1
+            if s.bad_pincodes >= MAX_BAD_PINCODES: return _handoff(s)
+            return say("unserviceable" if shaped else "bad_pincode", lang, pincode=pin)
+    if not d.get("line1"):
+        s.asked = "line1"
+        return say("ask_line1", lang)
+    if not pin: return say("ask_pincode", lang)
+    if d.get("landmark") is None:
+        s.asked = "landmark"
+        return say("ask_landmark", lang)
+    return _propose(s, "address_update")
+
+
+def _slot(s: State, now: datetime) -> str:
+    d, days = s.draft, valid_days(now)
+    s.stage, s.asked = "open", "slot"
+    listed = ", ".join(fmt(x) for x in days)
+    if "day" in d:
+        day = date.fromisoformat(d["day"])
+        late = day == now.date() and d.get("slot") and now.hour >= SLOT_CUTOFF[d["slot"]]
+        if day not in days or late:
+            del d["day"]
+            return say("bad_day", s.language, days=listed)
+    if "day" not in d or "slot" not in d: return say("ask_slot", s.language, days=listed)
+    return _propose(s, "reattempt")
+
+
+def _propose(s: State, action: str) -> str:
+    if action not in s.allowed: return _handoff(s)
+    s.stage, s.proposal, s.asked = "confirm", action, None
+    return _readback(s)
+
+
+def _values(s: State) -> dict:
+    d, lang = s.draft, s.language
+    if s.proposal == "reattempt":
+        return {"day": fmt(date.fromisoformat(d["day"])), "slot": SLOT[d["slot"]][lang]}
+    if s.proposal == "address_update":
+        return {"address": ", ".join(x for x in (d["line1"], d.get("landmark"), d["pincode"]) if x)}
+    return {}
+
+
+def _readback(s: State) -> str:
+    return say(f"confirm_{s.proposal}", s.language, **_values(s))
+
+
+async def _execute(s: State, ndr: dict, tms: Tms) -> str:
+    d = s.draft
+    payload = {"reattempt": lambda: {"date": d["day"], "slot": d["slot"]},
+               "address_update": lambda: {k: d.get(k) for k in ("line1", "landmark", "pincode")}
+               }.get(s.proposal, dict)()
+    try: await tms.write(s.proposal, ndr, payload)
+    except TmsError: return _handoff(s)          # never claim success we do not have
+    s.stage, s.outcome = "closed", s.proposal
+    s.written.append(s.proposal)
+    done = say(f"done_{s.proposal}", s.language, **_values(s))
+    return done + (" " + say("warm", s.language) if s.tone == "warm" else "")
+
+
+def _handoff(s: State) -> str:
+    s.stage, s.outcome, s.needs_ops = "closed", "handoff", True
+    return say("handoff", s.language)
+
+
+def _after_close(s: State, u: nlu.Understanding) -> str:
+    """A change after a write is a human's call: couriers are penalised for double bookings."""
+    if u.intents & {"address", "reattempt", "prepaid", "rto", "no"}:
+        s.needs_ops = True
+        return say("handoff", s.language)
+    return say("already_done" if s.outcome in ("reattempt", "address_update", "prepaid", "rto") else "handoff", s.language)

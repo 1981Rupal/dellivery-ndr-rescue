@@ -1,0 +1,56 @@
+"""Typed calls to the Dellivery TMS. The only module that knows its paths."""
+import asyncio
+
+import httpx
+
+from .. import config
+from ..agent import TmsError
+from .transport import RateLimiter, Transport
+
+
+class TmsClient:
+    _limiters: dict[str, RateLimiter] = {}   # shared per key: the limit is per key, not per client
+
+    def __init__(self, api_key: str, http: httpx.AsyncClient):
+        limiter = self._limiters.setdefault(api_key, RateLimiter())
+        self.t = Transport(http, limiter, base=config.TMS_BACKOFF)
+        self.auth = {"Authorization": f"Bearer {api_key}"}
+
+    async def _get(self, path: str, **params) -> dict:
+        return (await self.t.request("GET", path, params=params, headers_extra=self.auth)).json()
+
+    @staticmethod
+    def _items(body) -> list[dict]:
+        if isinstance(body, list): return body
+        return next((v for v in body.values() if isinstance(v, list)), [])
+
+    async def ndr(self, awb: str) -> dict | None:
+        items = self._items(await self._get("/v1/ndr", awb=awb))
+        return next((n for n in items if n.get("awb") == awb), None)
+
+    async def open_ndrs(self, pause: float = 0):
+        page = 1
+        while page:
+            body = await self._get("/v1/ndr", status="open", page=page, per_page=50)
+            for n in self._items(body): yield n
+            page = body.get("next_page")
+            if page: await asyncio.sleep(pause)   # leave most of the quota for live chats
+
+    async def pincode_ok(self, pincode: str) -> bool:
+        try: body = await self._get(f"/v1/pincodes/{pincode}")
+        except TmsError as e:
+            if e.status in (400, 404, 422): return False
+            raise
+        return body.get("serviceable") is True
+
+    async def write(self, action: str, ndr: dict, payload: dict, key: str) -> None:
+        path, body = {
+            "reattempt": ("reattempt", payload),
+            "address_update": ("address", {"line1": payload.get("line1"), "landmark": payload.get("landmark") or "",
+                                           "city": ndr["address"]["city"], "pincode": payload.get("pincode")}),
+            "prepaid": ("payment-mode", {"mode": "prepaid"}),
+            "rto": ("rto", {"reason": payload.get("reason", "Customer confirmed return on chat")}),
+            "opt_out": ("opt-out", {}),
+        }[action]
+        await self.t.request("POST", f"/v1/shipments/{ndr['awb']}/{path}", json=body,
+                             idempotency_key=key, headers_extra=self.auth)
