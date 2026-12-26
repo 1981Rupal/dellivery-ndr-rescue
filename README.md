@@ -20,6 +20,10 @@ python -m evals.run         # 300 sample conversations; add --llm to use the mod
 Console: `/ops` (any username, `OPS_PASSWORD`). All settings are in `.env.example`.
 
 ## Deploy
+On Render: **New > Blueprint**, pick this repository, and enter the two keys when asked (both can be left empty at first). The console password is generated under the service's Environment tab.
+
+Elsewhere:
+
 Build the `Dockerfile` on a host that keeps one process running, with a Postgres `DATABASE_URL`. **Run exactly one instance**: the rate limiter and per-chat locks are in memory. Scaling out would mean moving both to Redis or Postgres.
 
 ## Decisions
