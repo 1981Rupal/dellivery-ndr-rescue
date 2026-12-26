@@ -285,3 +285,12 @@ def test_list_shows_last_message_and_quick_replies():
         row = (await rig.web.get("/api/ops/conversations?channel=eval", auth=A)).json()["items"][0]
         assert row["name"] == "Asha Rao" and row["last"]["from"] == "agent" and "ndr" not in row
     asyncio.run(go())
+
+def test_hook_responses_have_exactly_the_agreed_shape():
+    async def go():
+        rig = Rig([ndr()])
+        r = (await rig.web.post("/api/eval/conversations", json={"awb": "A0", "tms_api_key": "k"})).json()
+        assert set(r) == {"conversation_id", "messages"} and [set(m) for m in r["messages"]] == [{"text"}]
+        r = (await rig.web.post(f"/api/eval/conversations/{r['conversation_id']}/messages", json={"text": "hello"})).json()
+        assert set(r) == {"messages"} and [set(m) for m in r["messages"]] == [{"text"}]
+    asyncio.run(go())
