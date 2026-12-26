@@ -38,11 +38,19 @@ The 2,000 sample events: not reachable 38%, address issue 23%, future delivery 1
 4. **An address fix does not book a slot.** We save the address; the customer may then ask for a slot.
 5. **Same-day cut-offs** (10:00, 14:00, 18:00) are our guess. Couriers must confirm.
 6. **Night messages.** Nobody mentioned quiet hours. 30-minute contact may conflict with them.
+7. **STOP: per customer or per shipment?** Legal said "never message them again". The TMS opt-out is per shipment: a new shipment for the same phone is not opted out. The pilot suppresses by phone; Karan should confirm the TMS will too.
+
+## What the sandbox showed (probed 26 Dec)
+- A repeated Idempotency-Key replays the first answer, even with a different body. **A new key books again**, and the timeline shows two re-attempts. So one NDR must only ever produce one key.
+- The TMS accepts conflicting writes, such as a re-attempt after an RTO. The agent has to refuse them itself.
+- The NDR feed has no opt-out flag. Opt-outs made outside the agent are invisible unless each shipment is read, which costs quota. Asked Karan to add it.
+- Generated test NDRs all share one phone number, so test opt-outs are kept per shipment.
 
 ## Risks
 | Risk | Response |
 |---|---|
 | Double booking after a lost TMS response | Same idempotency key on each retry, plus one write per NDR and action enforced by our database |
+| Our database is lost, or ops booked outside the agent | Before a first booking or return, read the shipment: the same booking counts as done, a different one goes to ops |
 | Wrong slot understood ("kal" is yesterday or tomorrow) | The date is read back and nothing is written without a "yes" |
 | Model invents a promise | The model only classifies; every customer sentence is fixed text |
 | PII reaches the LLM | Rules run first; the fallback gets a masked message only |

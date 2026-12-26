@@ -29,6 +29,10 @@ class TmsClient:
         items = self._items(await self._get("/v1/ndr", awb=awb))
         return next((n for n in items if n.get("awb") == awb), None)
 
+    async def shipment(self, awb: str) -> dict:
+        """Status, next_attempt, opted_out and the TMS's own timeline."""
+        return await self._get(f"/v1/shipments/{awb}")
+
     async def open_ndrs(self, pause: float = 0):
         page = 1
         while page:

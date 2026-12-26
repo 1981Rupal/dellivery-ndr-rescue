@@ -264,7 +264,7 @@ async def _execute(s: State, ndr: dict, tms: Tms, now: datetime) -> str:
     asked_for_slot = s.proposal == "address_update" and ("day" in d or "slot" in d) and "reattempt" not in s.written
     done = say(f"done_{s.proposal}", s.language, **_values(s))
     if asked_for_slot: return done + " " + _slot(s, now)   # they gave a time along with the address
-    return done + (" " + say("warm", s.language) if s.tone == "warm" else "")
+    return done + (" " + say("warm", s.language) if s.tone == "warm" and s.proposal != "rto" else "")
 
 
 def _handoff(s: State) -> str:

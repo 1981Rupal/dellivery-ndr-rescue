@@ -140,7 +140,7 @@ def test_console_needs_password_and_hooks_need_flag(monkeypatch):
 
 def test_brand_rules():
     async def go():
-        rig = Rig([ndr(brand="Lenskart Lite", reason="COD_NOT_READY")]); cid, _ = await rig.start()
+        rig = Rig([ndr(brand="Acme Demo", reason="COD_NOT_READY")]); cid, _ = await rig.start()
         await rig.say(cid, "can I pay online?"); await rig.say(cid, "yes")
         assert not rig.tms.applied and rig.svc.store.get(cid)["needs_ops"]
     asyncio.run(go())
@@ -154,3 +154,56 @@ def test_llm_sees_no_pii():
         await rig.say(cid, "asha here 9876500000 hmm who gave you this")
     asyncio.run(go())
     assert seen and not any(x in seen[0] for x in ("Asha", "asha", "98765", "Old Road"))
+
+
+def test_lost_database_cannot_double_book():
+    """Our records are wiped (a redeploy on free hosting); the TMS still decides."""
+    async def go():
+        rig = Rig([ndr()])
+        cid, _ = await rig.start(); await rig.say(cid, f"{bookable()} evening"); await rig.say(cid, "yes")
+        for slot, applied in (("morning", 1), ("evening", 1)):
+            rig.svc = main.app.state.svc = Service(Store("sqlite://"), rig.svc.http)    # empty database
+            cid, _ = await rig.start(); await rig.say(cid, f"{bookable()} {slot}"); out = await rig.say(cid, "yes")
+            assert len(rig.tms.applied) == applied
+        assert rig.svc.store.get(cid)["outcome"] == "reattempt" and "Done" in out[0]
+        kinds = [e["data"].get("by") for e in rig.svc.store.timeline(cid) if e["kind"] == "tms_ok"]
+        assert kinds == ["already in TMS"]
+    asyncio.run(go())
+
+def test_no_reattempt_after_return_was_confirmed():
+    async def go():
+        rig = Rig([ndr(reason="CUSTOMER_REFUSED")])
+        cid, _ = await rig.start(); await rig.say(cid, "I never ordered this"); await rig.say(cid, "yes")
+        rig.svc = main.app.state.svc = Service(Store("sqlite://"), rig.svc.http)
+        cid, _ = await rig.start(); await rig.say(cid, f"actually I want it, {bookable()} evening"); await rig.say(cid, "yes")
+        assert [a[1] for a in rig.tms.applied] == ["rto"] and rig.svc.store.get(cid)["needs_ops"]
+    asyncio.run(go())
+
+def test_stop_in_one_test_does_not_silence_the_next():
+    """The sandbox gives every generated NDR the same phone: test opt-outs are per shipment."""
+    async def go():
+        rig = Rig([ndr(0, phone="9167021521"), ndr(1, phone="9167021521")])
+        cid, _ = await rig.start("A0"); await rig.say(cid, "STOP")
+        assert (await rig.start("A0"))[1] == []
+        assert len((await rig.start("A1"))[1]) == 1
+    asyncio.run(go())
+
+def test_pilot_stop_covers_the_customers_other_shipments(monkeypatch):
+    async def go():
+        monkeypatch.setattr(config, "TMS_API_KEY", "pilot")
+        rig = Rig([ndr(0, phone="9000000001"), ndr(1, phone="9000000001"), ndr(2, phone="9000000002")])
+        cid, texts = await rig.svc.start(ndr(0, phone="9000000001"), "pilot", "pilot")
+        await rig.svc.receive(cid, "STOP")
+        assert (await rig.svc.start(ndr(1, phone="9000000001"), "pilot", "pilot"))[1] == []
+        assert len((await rig.svc.start(ndr(2, phone="9000000002"), "pilot", "pilot"))[1]) == 1
+    asyncio.run(go())
+
+def test_tms_calls_give_up_before_the_customer_waits_too_long():
+    from app.tms.transport import RateLimiter, Transport
+    clock, calls = [0.0], []
+    async def sleep(s): clock[0] += s
+    def handler(req): calls.append(1); clock[0] += 3; return httpx.Response(500)
+    t = Transport(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://tms"), RateLimiter(1000),
+                  attempts=20, base=1, deadline=25, sleep=sleep, clock=lambda: clock[0])
+    with pytest.raises(agent.TmsError) as e: asyncio.run(t.request("POST", "/x", idempotency_key="k"))
+    assert e.value.status is None and 3 <= len(calls) <= 6 and clock[0] <= 25 + 3

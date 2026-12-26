@@ -1,4 +1,4 @@
 {
   "Wakefit": {"tone": "warm"},
-  "Lenskart Lite": {"allowed_actions": ["reattempt", "address_update", "rto"]}
+  "Acme Demo": {"allowed_actions": ["reattempt", "address_update", "rto"], "languages": ["en", "hinglish"]}
 }

@@ -35,7 +35,9 @@ class Service:
         tenant = digest(api_key)[:16]
         base = dict(channel=channel, tenant=tenant, tms_api_key=api_key if channel == "eval" else None,
                     awb=ndr["awb"], ndr_id=ndr["ndr_id"], brand=ndr["brand"], reason=ndr["reason_code"], ndr=ndr)
-        if self.opted_out(tenant, ndr):
+        # Only our own list: the NDR feed has no opt-out flag, and reading every shipment
+        # to find one would spend the 30-a-minute quota that live chats need.
+        if self.opted_out(tenant, ndr, channel):
             s = State(language="en", stage="closed", outcome="opt_out")
             cid = self.store.create(state=asdict(s), stage="closed", outcome="opt_out", language="en", needs_ops=False, **base)
             self.store.event(cid, "skipped", why="customer opted out earlier")
@@ -71,11 +73,19 @@ class Service:
         self.store.update(conv["id"], **v)
 
     # ---- opt-out ----
-    def _who(self, tenant, ndr): return digest(tenant, ndr["customer"].get("phone") or ndr["awb"])
-    def opted_out(self, tenant, ndr) -> bool:
-        return bool(self.store.one(sa.select(optouts).where(optouts.c.who == self._who(tenant, ndr))))
+    @staticmethod
+    def _who(tenant: str, ndr: dict, channel: str) -> str:
+        """Pilot: per customer (phone), as Legal asked. Automated tests: per shipment,
+        as the TMS models it. The sandbox gives every generated test NDR the same
+        phone number, so a per-phone rule would let one test's STOP silence the rest."""
+        if channel == "eval": return digest(tenant, "awb", ndr["awb"])
+        return digest(tenant, ndr["customer"].get("phone") or ndr["awb"])
+
+    def opted_out(self, tenant: str, ndr: dict, channel: str) -> bool:
+        return bool(self.store.one(sa.select(optouts).where(optouts.c.who == self._who(tenant, ndr, channel))))
+
     def _opt_out(self, conv):
-        try: self.store.run(optouts.insert().values(who=self._who(conv["tenant"], conv["ndr"]), at=ts()))
+        try: self.store.run(optouts.insert().values(who=self._who(conv["tenant"], conv["ndr"], conv["channel"]), at=ts()))
         except IntegrityError: pass
 
     # ---- write-back ----
@@ -91,10 +101,35 @@ class Service:
             raise TmsError("already written", 409)
         if row and row["status"] == "done": return
         if not row:
-            try: self.store.run(W.insert().values(key=key, tenant=conv["tenant"], ndr_id=conv["ndr_id"], action=action,
-                                                  conversation_id=cid, payload=payload, status="pending"))
+            seen = await self._already_in_tms(conv, action, payload)
+            if seen == "conflict":
+                self.store.event(cid, "tms_blocked", action=action, why="the TMS already has a different one for this NDR")
+                raise TmsError("already in TMS", 409)
+            values = dict(key=key, tenant=conv["tenant"], ndr_id=conv["ndr_id"], action=action,
+                          conversation_id=cid, payload=payload, status="done" if seen == "same" else "pending")
+            try: self.store.run(W.insert().values(**values))
             except IntegrityError: raise TmsError("concurrent write", 409)
+            if seen == "same":
+                self.store.event(cid, "tms_ok", action=action, payload=payload, by="already in TMS")
+                return
         await self._send(conv, key, action, payload, by)
+
+    async def _already_in_tms(self, conv: dict, action: str, payload: dict) -> str | None:
+        """Read the shipment before a first booking or return. Our database can be lost
+        and ops can act outside it; the TMS cannot, so it decides. Returns "same",
+        "conflict" or None. Best effort: if the read fails, our own records still guard.
+        Runs only before the first attempt, never before a retry of our own write."""
+        if action not in ("reattempt", "rto"): return None
+        try: sh = await self.tms(conv).shipment(conv["awb"])
+        except TmsError: return None
+        events = [e.get("event") for e in sh.get("timeline") or []]
+        failed = max((i for i, e in enumerate(events) if e == "DELIVERY_FAILED"), default=-1)
+        since, status = set(events[failed + 1:]), sh.get("status")
+        if action == "rto": return "same" if status == "RTO_CONFIRMED" else None
+        if status == "RTO_CONFIRMED": return "conflict"
+        if "REATTEMPT_SCHEDULED" in since:
+            return "same" if sh.get("next_attempt") == {"date": payload.get("date"), "slot": payload.get("slot")} else "conflict"
+        return None
 
     async def _send(self, conv, key, action, payload, by):
         try: await self.tms(conv).write(action, conv["ndr"], payload, key)
@@ -127,7 +162,7 @@ class Service:
     async def ops_message(self, cid: str, text: str):
         async with self.locks[cid]:
             conv = self.store.get(cid)
-            if self.opted_out(conv["tenant"], conv["ndr"]): raise PermissionError("Customer opted out")
+            if self.opted_out(conv["tenant"], conv["ndr"], conv["channel"]): raise PermissionError("Customer opted out")
             if conv["mode"] != "human": raise PermissionError("Take over first")
             self.store.event(cid, "ops", text=text)
             self.store.update(cid)
@@ -162,7 +197,7 @@ class Service:
             async with self.locks[row["id"]]:
                 conv = self.store.get(row["id"])
                 if conv["stage"] == "closed" or conv["mode"] != "bot" or conv["updated_at"] >= due: continue
-                if self.opted_out(conv["tenant"], conv["ndr"]): continue
+                if self.opted_out(conv["tenant"], conv["ndr"], conv["channel"]): continue
                 s = State(**conv["state"])
                 text = agent.remind(s, conv["ndr"])
                 if text: self.store.event(conv["id"], "agent", text=text, reminder=True)

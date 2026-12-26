@@ -31,17 +31,21 @@ class RateLimiter:
 
 
 class Transport:
-    def __init__(self, client: httpx.AsyncClient, limiter: RateLimiter, attempts: int = 6, base: float = 0.4, sleep=asyncio.sleep):
-        self.client, self.limiter, self.attempts, self.base, self.sleep = client, limiter, attempts, base, sleep
+    def __init__(self, client: httpx.AsyncClient, limiter: RateLimiter, attempts: int = 6, base: float = 0.4,
+                 deadline: float = 25.0, sleep=asyncio.sleep, clock=time.monotonic):
+        self.client, self.limiter, self.attempts, self.base = client, limiter, attempts, base
+        self.deadline, self.sleep, self.clock = deadline, sleep, clock
 
     async def request(self, method: str, path: str, *, idempotency_key: str | None = None,
                       headers_extra: dict | None = None, **kw) -> httpx.Response:
         """Retries 429, 5xx and lost responses. A write must carry a key, and every
-        retry reuses it, so a write that succeeded silently is not applied twice."""
+        retry reuses it, so a write that succeeded silently is not applied twice.
+        Gives up after `deadline` seconds: a customer is waiting for the reply, and
+        an unfinished write is retried later in the background with the same key."""
         if method != "GET" and not idempotency_key: raise ValueError("write without idempotency key")
         headers = dict(headers_extra or {})
         if idempotency_key: headers["Idempotency-Key"] = idempotency_key
-        why = ""
+        why, start = "", self.clock()
         for n in range(self.attempts):
             await self.limiter.acquire()
             wait = random.uniform(0.5, 1) * self.base * 2 ** n
@@ -57,5 +61,6 @@ class Transport:
                 try: wait = max(wait, float(r.headers.get("Retry-After", 0)))
                 except ValueError: pass
             log.warning("tms %s attempt %d failed: %s", method, n + 1, why)  # no path: it can hold ids
-            if n + 1 < self.attempts: await self.sleep(wait)
+            if n + 1 == self.attempts or self.clock() - start + wait > self.deadline: break
+            await self.sleep(wait)
         raise TmsError(why)
