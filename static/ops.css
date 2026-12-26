@@ -107,10 +107,10 @@ dialog label { display: grid; gap: 4px; font-weight: 500; } .end { display: flex
 @media (max-width: 1180px) { .inbox { grid-template-columns: 320px minmax(0, 1fr); } .side { grid-column: 2; border-top: 1px solid var(--line); height: 42vh; } .list { grid-row: span 2; } .inbox { grid-template-rows: minmax(0, 1fr) auto; } }
 @media (max-width: 760px) {
   body { height: auto; min-height: 100dvh; }
-  .bar { flex-wrap: wrap; gap: 8px; } .bar nav { order: 5; width: 100%; margin: 0; } .bar nav button { flex: 1; }
+  .bar { flex-wrap: wrap; gap: 8px; padding: 10px 12px; } .bar h1 { font-size: 16px; } .bar .btn { padding: 5px 10px; font-size: 14px; } .bar .quiet { font-size: 14px; padding: 5px 2px; } .bar nav { order: 5; width: 100%; margin: 0; } .bar nav button { flex: 1; }
   .inbox { display: block; } .talk, .side { display: none; }
   .inbox.reading .list { display: none; } .inbox.reading .talk, .inbox.reading .side { display: flex; }
   .side { height: auto; } .phone { height: 70vh; flex: none; } .log { max-height: 60vh; } .back { display: block; }
-  .journey li { font-size: 12px; } .msg { max-width: 88%; }
+  .head { padding: 12px; } .head .tag { display: none; } .journey li { font-size: 12px; } .msg { max-width: 88%; }
   .two { grid-template-columns: 1fr; } .funnel { grid-template-columns: 1fr 1fr; } .results h2 { font-size: 26px; }
 }
