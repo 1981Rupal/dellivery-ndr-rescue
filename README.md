@@ -2,7 +2,7 @@
 
 An agent that messages customers after a failed delivery, agrees a fix in English, Hinglish, Hindi or Tamil, and saves it to the TMS. The ops desk watches every chat and can take over.
 
-**Live:** not deployed yet
+**Live:** https://dellivery-ndr-rescue-pi-six.vercel.app
 **Docs:** [Architecture](ARCHITECTURE.md), [Discovery note](docs/discovery.md)
 
 ## Setup
