@@ -1,4 +1,6 @@
-"""Score the agent on the 300 sample conversations: python -m evals.run [--llm]"""
+"""Score the agent on conversations: python -m evals.run [your_file.jsonl] [--llm]
+
+The default is the 300 samples. Your own file needs the same fields, one JSON object per line."""
 import asyncio
 import collections
 import json
@@ -49,7 +51,9 @@ async def main():
         from app.llm import LLM
         llm = LLM()
     total, good, calls = collections.Counter(), collections.Counter(), 0
-    for line in DATA.open(encoding="utf-8"):
+    path = next((pathlib.Path(a) for a in sys.argv[1:] if a != "--llm"), DATA)
+    for line in path.open(encoding="utf-8"):
+        if not line.strip(): continue
         c = json.loads(line)
         s, tms, replies = await play(c, llm)
         ok = correct(c, s, tms, replies)

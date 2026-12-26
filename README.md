@@ -40,6 +40,21 @@ Enabled by `EVAL_HOOKS=1`.
 | `POST /api/eval/conversations` | `{"awb", "tms_api_key"}` | `{"conversation_id", "messages": [{"text"}]}` |
 | `POST /api/eval/conversations/{id}/messages` | `{"text"}` | `{"messages": [{"text"}]}`, after any TMS write |
 
+## Test with your own data
+**Your own shipments, on the live link.** Nothing needs uploading or setting up. For each shipment, call the first hook with its AWB and the TMS key it belongs to. The app reads the failed delivery from the TMS, so any brand, reason or customer works, and missing fields are filled in.
+```bash
+curl -X POST https://dellivery-ndr-rescue-pi-six.vercel.app/api/eval/conversations \
+  -H "content-type: application/json" -d '{"awb": "YOUR_AWB", "tms_api_key": "YOUR_KEY"}'
+curl -X POST https://dellivery-ndr-rescue-pi-six.vercel.app/api/eval/conversations/CONVERSATION_ID/messages \
+  -H "content-type: application/json" -d '{"text": "kal shaam ko bhej do"}'
+```
+Then read the result in the TMS with `GET /v1/shipments/YOUR_AWB`. The chats also appear in the console when you switch **Pilot** to **Test runs**.
+
+**Your own scripted conversations, on your machine.** Use the same fields as `evals/data/sample_conversations.jsonl`, one JSON object per line:
+```bash
+python -m evals.run your_file.jsonl
+```
+
 ## Feature status
 | Requirement | Status |
 |---|---|

@@ -294,3 +294,65 @@ def test_hook_responses_have_exactly_the_agreed_shape():
         r = (await rig.web.post(f"/api/eval/conversations/{r['conversation_id']}/messages", json={"text": "hello"})).json()
         assert set(r) == {"messages"} and [set(m) for m in r["messages"]] == [{"text"}]
     asyncio.run(go())
+
+def test_customer_is_told_when_ops_books_and_only_once():
+    async def go():
+        rig = Rig([ndr()])
+        cid, _ = await rig.start()
+        p, day = f"/api/ops/conversations/{cid}", agent.valid_days(datetime.now(agent.IST))[-1]
+        await rig.web.post(p + "/takeover", json={"human": True}, auth=A)
+        for _ in range(2):
+            assert (await rig.web.post(p + "/action", json={"action": "reattempt", "date": day.isoformat(), "slot": "evening"}, auth=A)).status_code == 200
+        told = [m["text"] for m in (await rig.web.get(f"/api/chat/{cid}")).json()["messages"]][1:]
+        assert len(told) == 1 and "evening" in told[0] and agent.fmt(day) in told[0]
+        assert len(rig.tms.applied) == 1
+    asyncio.run(go())
+
+def test_no_message_when_the_tms_refuses_or_the_customer_opted_out():
+    async def go():
+        rig = Rig([ndr()], error_rate=1)
+        cid, _ = await rig.svc.start(ndr(), "k", "eval")
+        p = f"/api/ops/conversations/{cid}/action"
+        assert (await rig.web.post(p, json={"action": "prepaid"}, auth=A)).status_code == 502
+        assert len((await rig.web.get(f"/api/chat/{cid}")).json()["messages"]) == 1
+        rig = Rig([ndr()]); cid, _ = await rig.start(); await rig.say(cid, "STOP")
+        assert (await rig.web.post(f"/api/ops/conversations/{cid}/action", json={"action": "rto"}, auth=A)).status_code == 200
+        assert len((await rig.web.get(f"/api/chat/{cid}")).json()["messages"]) == 3   # opening, STOP, opted out
+    asyncio.run(go())
+
+def test_customer_is_told_when_a_later_retry_succeeds(monkeypatch):
+    real = TmsClient.write
+    async def applied_but_reply_lost(self, *a): await real(self, *a); raise service.TmsError("timed out")
+    async def go():
+        rig = Rig([ndr()])
+        cid, _ = await rig.start()
+        await rig.say(cid, f"{bookable()} evening")
+        with monkeypatch.context() as m:
+            m.setattr(TmsClient, "write", applied_but_reply_lost); await rig.say(cid, "yes")
+        assert rig.svc.store.get(cid)["outcome"] == "handoff"
+        before = len((await rig.web.get(f"/api/chat/{cid}")).json()["messages"])
+        for _ in range(2): await rig.svc.retry_pending()
+        told = (await rig.web.get(f"/api/chat/{cid}")).json()["messages"][before:]
+        assert len(told) == 1 and "evening" in told[0]["text"] and len(rig.tms.applied) == 1
+    asyncio.run(go())
+
+@pytest.mark.parametrize("gap", [
+    {"brand": "A Brand We Never Saw"}, {"brand": None}, {"reason_code": "SOMETHING_NEW"}, {"items": []}, {"items": None}, {"cod_amount": None},
+    {"courier_remark": None, "attempt_no": None}, {"customer": {"name": ""}}, {"customer": {"name": "Ravi", "phone": None, "preferred_language": "te"}},
+    {"address": {"line1": None, "city": "Hyderabad", "pincode": None}}])
+def test_unfamiliar_datasets_still_work(gap):
+    async def go():
+        rig = Rig([ndr()])
+        real = rig.svc.client
+        def client(key):
+            c = real(key); found = c.ndr
+            async def patched(awb): return await found(awb) | gap
+            c.ndr = patched
+            return c
+        rig.svc.client = client
+        cid, first = await rig.start()
+        assert first and "None" not in first[0]["text"]
+        await rig.say(cid, f"{bookable()} evening"); await rig.say(cid, "yes")
+        assert [a[1] for a in rig.tms.applied] == ["reattempt"]
+        assert (await rig.web.get(f"/api/ops/conversations/{cid}", auth=A)).status_code == 200
+    asyncio.run(go())

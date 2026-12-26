@@ -18,6 +18,16 @@ log = logging.getLogger("ndr")
 RESCUED = ("reattempt", "address_update", "prepaid")
 
 
+def complete(ndr: dict) -> dict:
+    """Fill gaps, so a dataset with missing or null fields still gets a conversation."""
+    n = {k: v for k, v in ndr.items() if v is not None}
+    c, a = n.get("customer") or {}, n.get("address") or {}
+    return n | {"ndr_id": n.get("ndr_id") or n["awb"], "brand": n.get("brand") or "your seller",
+                "reason_code": n.get("reason_code") or "CUSTOMER_NOT_REACHABLE", "cod_amount": n.get("cod_amount", 0),
+                "customer": c | {"name": (c.get("name") or "").strip() or "Customer", "phone": c.get("phone") or ""},
+                "address": a | {k: a.get(k) or "" for k in ("line1", "city", "pincode")}}
+
+
 def digest(*parts: str) -> str: return hashlib.sha256("|".join(parts).encode()).hexdigest()
 
 
@@ -31,7 +41,7 @@ class Service:
 
     # ---- conversations ----
     async def start(self, ndr: dict, api_key: str, channel: str) -> tuple[str, list[str]]:
-        tenant = digest(api_key)[:16]
+        ndr, tenant = complete(ndr), digest(api_key)[:16]
         base = dict(channel=channel, tenant=tenant, tms_api_key=api_key if channel == "eval" else None,
                     awb=ndr["awb"], ndr_id=ndr["ndr_id"], brand=ndr["brand"], reason=ndr["reason_code"], ndr=ndr)
         # Only our own list: the NDR feed has no opt-out flag, and reading every shipment
@@ -148,9 +158,16 @@ class Service:
                 conv = self.store.get(w["conversation_id"])
                 try: await self._send(conv, w["key"], w["action"], w["payload"], "retry")
                 except TmsError: continue
-                if conv["outcome"] == "handoff":
-                    s = State(**conv["state"]); s.outcome = w["action"]; s.written.append(w["action"])
+                if conv["outcome"] in (None, "handoff", "no_reply"):
+                    s = State(**conv["state"])
+                    s.stage, s.outcome = "closed", w["action"]; s.written.append(w["action"])
+                    self._confirm(conv, w["action"], w["payload"])
                     self._save(conv, s)      # needs_ops stays on: the customer was told a person would call
+
+    def _confirm(self, conv: dict, action: str, payload: dict):
+        """Tell the customer about a change they did not see happen in the chat."""
+        if self.opted_out(conv["tenant"], conv["ndr"], conv["channel"]): return
+        self.store.event(conv["id"], "agent", text=agent.confirmation(action, payload, conv["language"]))
 
     # ---- ops ----
     async def takeover(self, cid: str, human: bool):
@@ -175,7 +192,9 @@ class Service:
             if action != "resolve": await self.write(conv, action, payload, by="ops")
             s = State(**conv["state"])
             s.stage, s.needs_ops = "closed", False
-            if action != "resolve": s.outcome = action; s.written.append(action)
+            if action != "resolve":
+                if action not in s.written: self._confirm(conv, action, payload)   # a second click sends nothing
+                s.outcome = action; s.written.append(action)
             self.store.event(cid, "ops_resolved", action=action)
             self._save(conv, s)
 

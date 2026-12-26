@@ -248,6 +248,14 @@ def _values(s: State) -> dict:
     return {}
 
 
+def confirmation(action: str, payload: dict, lang: str) -> str:
+    """The "done" message for a change saved outside the chat: by ops, or by a later retry."""
+    d, values = payload, {}
+    if action == "reattempt": values = {"day": fmt(date.fromisoformat(d["date"])), "slot": SLOT[d["slot"]][lang]}
+    if action == "address_update": values = {"address": ", ".join(x for x in (d["line1"], d.get("landmark"), d["pincode"]) if x)}
+    return say(f"done_{action}", lang, **values)
+
+
 def _readback(s: State) -> str:
     return say(f"confirm_{s.proposal}", s.language, **_values(s))
 

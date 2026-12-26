@@ -50,6 +50,7 @@ async function drawList() {
     el("div", {}, el("strong", { textContent: c.name }), el("time", { textContent: when(c.updated_at) })),
     el("p", { textContent: c.last ? (c.last.from === "customer" ? "" : c.last.from === "ops" ? "Ops: " : "Agent: ") + c.last.text : "Not contacted" }),
     el("div", {}, el("small", { textContent: `${c.brand}, ${REASON[c.reason] || c.reason}` }), statusTag(c)))));
+  for (const { brand } of d.items) if (![...$("brand").options].some((o) => o.value === brand)) $("brand").append(option(brand, brand));
   if (!d.items.length) $("rows").append(el("p", { className: "empty", textContent: "Nothing matches these filters." }));
   $("count").textContent = d.total ? `${offset + 1} to ${offset + d.items.length} of ${d.total}` : "";
   $("prev").disabled = !offset;
@@ -120,21 +121,35 @@ async function drawTalk() {
 }
 
 // ---- shipment pane ----
+// c.ndr is the failed delivery as first reported and never changes. What is true
+// now is that record plus every change the TMS has accepted since.
+function shipmentNow(c) {
+  const a = c.ndr.address, now = { address: [a.line1, a.city, a.pincode].filter(Boolean).join(", "), status: "Delivery failed", next: "Not booked", pay: `Cash, ₹${c.ndr.cod_amount}`, changed: {} };
+  const first = { address: now.address, pay: now.pay };
+  for (const { data: d } of c.events.filter((e) => e.kind === "tms_ok")) {
+    if (d.action === "reattempt") [now.status, now.next, now.changed.next] = ["Re-attempt booked", `${niceDate(d.payload.date)}, ${d.payload.slot}`, true];
+    if (d.action === "address_update") [now.address, now.changed.address] = [[d.payload.line1, d.payload.landmark, a.city, d.payload.pincode].filter(Boolean).join(", "), first.address];
+    if (d.action === "prepaid") [now.pay, now.changed.pay] = ["Prepaid, payment link sent", first.pay];
+    if (d.action === "rto") [now.status, now.next, now.changed.next] = ["Returning to seller", "Cancelled", true];
+  }
+  return now;
+}
 function drawSide() {
   const c = shown;
   const tab = (key, text) => el("button", { textContent: text, "aria-pressed": sideTab === key, onclick: () => { sideTab = key; drawSide(); } });
   const tabs = el("div", { className: "tabs" }, tab("facts", "Shipment"), tab("phone", "Customer's phone"));
   if (sideTab === "phone") return $("side").replaceChildren(tabs, el("iframe", { className: "phone", src: "/c/" + c.id, title: "What the customer sees" }));
-  const a = c.ndr.address, fact = (k, v) => el("div", {}, el("dt", { textContent: k }), el("dd", { textContent: v }));
+  const now = shipmentNow(c), was = now.changed;
+  const fact = (k, v, change) => el("div", { className: change ? "changed" : "" }, el("dt", { textContent: k }), el("dd", { textContent: v }), typeof change === "string" ? el("small", { textContent: "Was: " + change }) : null);
   const facts = el("div", { className: "facts" }, el("dl", {},
-    fact("Brand", c.brand), fact("Item", (c.ndr.items || []).map((i) => i.name).join(", ") || "Not given"), fact("Cash to collect", "₹" + c.ndr.cod_amount),
-    fact("Why it failed", c.ndr.courier_remark || REASON[c.reason]), fact("Address on file", `${a.line1}, ${a.city} ${a.pincode}`), fact("Phone", c.ndr.customer.phone || "Not given")));
+    fact("Status", now.status, was.next), fact("Next attempt", now.next, was.next), fact("Address", now.address || "Not given", was.address), fact("Payment", now.pay, was.pay),
+    fact("Brand", c.brand), fact("Item", (c.ndr.items || []).map((i) => i.name).join(", ") || "Not given"), fact("Why it failed", c.ndr.courier_remark || REASON[c.reason] || c.reason), fact("Phone", c.ndr.customer.phone || "Not given")));
   if (c.outcome !== "opt_out" && (c.mode === "human" || c.needs_ops)) {
     const date = el("input", { type: "date", className: "field", id: "date", required: true, "aria-label": "Date" });
     const slot = el("select", { className: "field", "aria-label": "Slot" }, option("morning", "Morning"), option("afternoon", "Afternoon"), option("evening", "Evening"));
     const book = el("form", {}, date, slot, el("button", { className: "btn main", textContent: "Book re-attempt" }));
     book.onsubmit = (e) => { e.preventDefault(); act("action", { action: "reattempt", date: date.value, slot: slot.value }); };
-    facts.append(el("div", { className: "acts" }, el("h3", { textContent: "Resolve it yourself" }), el("p", { textContent: "Saves to the TMS. Today to 3 days ahead, no Sundays." }), book,
+    facts.append(el("div", { className: "acts" }, el("h3", { textContent: "Resolve it yourself" }), el("p", { textContent: "Saves to the TMS and tells the customer. Today to 3 days ahead, no Sundays." }), book,
       el("button", { className: "btn", textContent: "Switch to prepaid", onclick: () => act("action", { action: "prepaid" }) }),
       el("button", { className: "btn", textContent: "Return to seller", onclick: async () => (await ask("rto-dialog")) && act("action", { action: "rto" }) }),
       el("button", { className: "btn", textContent: "Mark as handled", onclick: () => act("action", { action: "resolve" }) }),
