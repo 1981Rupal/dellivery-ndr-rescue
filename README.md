@@ -23,6 +23,8 @@ Worth trying next: a five-digit pincode, `give me 10% off`, `mera order kab aaye
 - **Never invents an offer.** Every sentence the agent sends is fixed text. AI may only help to understand a message.
 - **Knows when to stop.** After three misunderstandings, a TMS failure, or a request the brand does not allow, a person takes over.
 
+![The Brands page: one table with allowed actions, languages, tone and support contact for each brand.](docs/images/brands.jpg)
+
 ## Feature status
 | Requirement | Status |
 |---|---|
