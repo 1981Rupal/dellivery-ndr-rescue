@@ -611,3 +611,14 @@ def test_an_empty_or_broken_key_is_refused_at_once():
         rig = Rig([ndr()])
         for key in ("", "a b", "k\n"): assert (await rig.web.post("/api/eval/conversations", json={"awb": "A0", "tms_api_key": key})).status_code == 422
     asyncio.run(go())
+
+def test_an_open_console_needs_no_sign_in(monkeypatch):
+    async def go():
+        rig = Rig([ndr()])
+        assert (await rig.web.get("/api/ops/metrics")).status_code == 401      # closed unless it is switched on
+        monkeypatch.setattr(config, "OPEN_CONSOLE", True)
+        assert (await rig.web.get("/api/ops/metrics")).status_code == 200
+        page = await rig.web.get("/ops")
+        assert page.status_code == 200 and 'id="logout" hidden' in page.text
+        assert (await rig.web.get("/login")).headers["location"] == "/ops"
+    asyncio.run(go())

@@ -20,7 +20,7 @@ When a cash-on-delivery parcel cannot be delivered, someone has to reach the cus
 | 2:14 | The voice call, in Tamil | 4:48 | Every requirement |
 
 ## Try it in two minutes
-1. Open the [live app](https://dellivery-ndr-rescue-pi-six.vercel.app) and sign in. The password is `[removed]`.
+1. Open the [live app](https://dellivery-ndr-rescue-pi-six.vercel.app). There is no login.
 2. Click **New test shipment**, pick a reason and a language, and create it.
 3. Reply in the **Customer's phone** tab. For example: `parso shaam ko bhej do`, then `haan`.
 4. Open the **Shipment** tab. The new slot is there, and it is saved in the TMS.
@@ -141,23 +141,19 @@ uvicorn app.main:app --env-file .env
 ```
 Every setting is explained in [.env.example](.env.example).
 
-### Test logins
-| Where | Login |
-|---|---|
-| Console on your machine | Password `localtest` |
-| Console on the live app | Password `[removed]` |
-| Customer chat, `/c/<id>` | None: the link is random and works as the key |
+### No login needed
+The console opens directly, on the live app and on your machine, because it holds sandbox data only (`OPEN_CONSOLE=1`). Without that setting it asks for `OPS_PASSWORD`. A customer chat, `/c/<id>`, opens with its random link.
 
 ### Tests
 | Command | What it checks |
 |---|---|
-| `python -m pytest` | 329 tests: conversations, and end to end against a fake TMS that fails and loses replies |
+| `python -m pytest` | 330 tests: conversations, and end to end against a fake TMS that fails and loses replies |
 | `python -m evals.run` | The 300 sample conversations and four safety rules |
 | `python scripts/smoke.py [app url]` | 8 customers through a running app, with each result checked in the real TMS sandbox |
 
 ### Deploy your own copy
 1. Import the repository in Vercel. `vercel.json` sets the region, time limit and schedule.
-2. Set `TMS_API_KEY`, `OPS_PASSWORD`, `CRON_SECRET`, `EVAL_HOOKS=1` and `MAX_CONTACTS=300`.
+2. Set `TMS_API_KEY`, `OPS_PASSWORD` (or `OPEN_CONSOLE=1` for a public demo), `CRON_SECRET`, `EVAL_HOOKS=1` and `MAX_CONTACTS=300`.
 3. Under **Storage**, add Neon in Singapore, which sets `DATABASE_URL`. Then redeploy.
 4. Check it with `python scripts/smoke.py https://your-app.vercel.app`.
 

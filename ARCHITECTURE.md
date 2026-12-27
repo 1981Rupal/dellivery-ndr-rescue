@@ -228,7 +228,7 @@ erDiagram
 - **STOP** is matched by rules before anything else, and also blocks ops from writing. Pilot customers are blocked by phone number, stored as a hash. Test chats are blocked per shipment, because every generated sandbox shipment has the same phone number.
 - **No promises:** replies are fixed text, so neither a clever message nor a wrong AI answer can produce a discount.
 - **Ops are warned too:** a message that mentions a refund, discount or free delivery needs a second click, and the timeline records it.
-- **Access:** the console needs a password and hides phone numbers until asked. The scheduled job needs a secret.
+- **Access:** sign-in is built, but switched off in this public demo, which holds sandbox data only (`OPEN_CONSOLE`). The console hides phone numbers until asked. The scheduled job needs a secret.
 
 ## Trade-offs
 | We chose | We gained | We gave up |
@@ -248,6 +248,6 @@ erDiagram
 2. **Connect a phone provider** for calls, using a number approved for service calls in India.
 3. **Register the TMS webhook,** so customers are contacted in minutes. Polling stays, to catch missed events.
 4. **Run the AI fallback on real, unscripted messages** and measure it before relying on it.
-5. **Give each ops user a login,** and limit sign-in attempts. Today they share one password.
+5. **Give each ops user a login,** and limit sign-in attempts. Today sign-in is one shared password, and it is off in the demo.
 6. **Encrypt stored TMS keys, and delete personal data** after an agreed period.
 7. **Keep a hold-out group,** to prove that returns fall because of the agent.

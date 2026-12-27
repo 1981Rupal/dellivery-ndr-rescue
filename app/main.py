@@ -12,7 +12,7 @@ from typing import Literal
 import httpx
 import sqlalchemy as sa
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -67,6 +67,7 @@ def sign(expires: str) -> str:
     return hmac.new(config.OPS_PASSWORD.encode(), f"ops:{expires}".encode(), hashlib.sha256).hexdigest()
 
 def signed_in(request: Request) -> bool:
+    if config.OPEN_CONSOLE: return True
     expires, _, mac = request.cookies.get(COOKIE, "").partition(".")
     return bool(config.OPS_PASSWORD) and expires.isdigit() and int(expires) > time.time() and same(mac, sign(expires))
 
@@ -176,7 +177,7 @@ async def tick(request: Request, s: Service = Depends(svc)):
 
 # ---- ops console ----
 @app.get("/login")
-async def login_page(): return FileResponse(STATIC / "login.html")
+async def login_page(): return RedirectResponse("/ops") if config.OPEN_CONSOLE else FileResponse(STATIC / "login.html")
 
 @app.post("/api/login")
 async def login(b: Login, request: Request):
@@ -197,7 +198,9 @@ async def home(): return RedirectResponse("/ops")
 async def health(s: Service = Depends(svc)): s.store.run(sa.text("select 1")); return {"ok": True}
 @app.get("/ops")
 async def console(request: Request):
-    return FileResponse(STATIC / "ops.html") if signed_in(request) else RedirectResponse("/login")
+    if not signed_in(request): return RedirectResponse("/login")
+    page = (STATIC / "ops.html").read_text(encoding="utf-8")
+    return HTMLResponse(page.replace('id="logout"', 'id="logout" hidden') if config.OPEN_CONSOLE else page)
 @app.get("/api/ops/metrics", dependencies=[Depends(ops)])
 async def metrics(s: Service = Depends(svc)): return s.metrics()
 
