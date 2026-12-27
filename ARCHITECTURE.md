@@ -75,7 +75,7 @@ stateDiagram-v2
 The slot is checked again at the moment of the "yes", because it may have closed since the read-back. Moving a slot that is already booked goes to ops, because the TMS would add a second booking.
 
 ## The voice call
-Silence brings one reminder, then one call, then the ops desk. Ops can also start a call.
+Silence brings one reminder, then one call, then the ops desk. Ops can also call, and call again. The customer can call from their chat page.
 
 ```mermaid
 sequenceDiagram
@@ -94,7 +94,9 @@ sequenceDiagram
 ```
 - **A key is a chat message.** The call has no booking code of its own, so the read-back, the "yes", STOP and the guards below all apply.
 - **A double tap cannot confirm.** Each key carries the number of the question it answers. A key for an earlier question is ignored.
-- **Limits:** one automatic call, three in all, and pilot customers are called only from 9 am to 9 pm. Test-hook chats are never called.
+- **A second call about a booked delivery** says what is booked, and offers a return or a person. It offers no new slots, so it cannot book twice.
+- **A chat waiting for ops stays with ops** during a new call, until something is saved.
+- **Limits:** one automatic call, no more after three in a row go unanswered, and pilot customers are called only from 9 am to 9 pm. We never call a test-hook chat.
 - **The voice is the browser's own.** Some browsers make it online, so an address is shown on the screen and never spoken.
 - **Moving to a phone line** keeps the script and the keys. A provider such as Exotel or Twilio would speak `voice.script()` and send each key to `Service.press()`.
 

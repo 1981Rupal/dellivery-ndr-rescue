@@ -14,7 +14,7 @@ from . import agent
 from .agent import State
 from .replies import SLOT, fmt, say
 
-RING_SECONDS, MAX_CALLS = 45, 3
+RING_SECONDS, MAX_UNANSWERED = 45, 3
 HOURS = range(9, 21)              # IST. Nobody is called at night
 
 # What the call says before each key, and the message that key sends.
@@ -27,6 +27,8 @@ WORDS = {
                 "hinglish": "Humein aapka poora address chahiye. Call ke baad chat mein likh dijiye.",
                 "hi": "हमें आपका पूरा पता चाहिए। कॉल के बाद चैट में लिख दीजिए।",
                 "ta": "உங்கள் முழு முகவரி தேவை. அழைப்புக்குப் பிறகு அரட்டையில் எழுதவும்."},
+    "other_time": {"en": "No problem. Which time suits you?", "hinglish": "Koi baat nahi. Kaunsa time theek rahega?",
+                   "hi": "कोई बात नहीं। कौन सा समय ठीक रहेगा?", "ta": "பரவாயில்லை. எந்த நேரம் வசதியாக இருக்கும்?"},
     "check_address": {"en": "Please check the new address on your screen.", "hinglish": "Screen par naya address dekh lijiye.",
                       "hi": "स्क्रीन पर नया पता देख लीजिए।", "ta": "திரையில் உள்ள புதிய முகவரியைச் சரிபார்க்கவும்."},
     "press": {"en": "{label}, press {key}.", "hinglish": "{label} {key} dabaiye.", "hi": "{label} {key} दबाइए।", "ta": "{label} {key} அழுத்தவும்."},
@@ -58,28 +60,41 @@ def aloud(text: str, lang: str) -> str:
                   lambda m: f"{DAYS[lang].split()[SHORT_DAY.index(m[1])]} {m[2]} {MONTHS[lang].split()[SHORT_MONTH.index(m[3])]}", text)
 
 
-def _next_day(s: State, now: datetime) -> date:
-    """The next free day, or the one after the day they just turned down."""
-    days = [d for d in agent.valid_days(now) if d > now.date()]
-    return next((d for d in days if "day" in s.draft and d > date.fromisoformat(s.draft["day"])), days[0])
+def _times(s: State, now: datetime) -> list[tuple[date, str]]:
+    """The next free day, morning or evening. If they turned a time down: the rest of that day, then the next one."""
+    free = agent.valid_days(now); days = [d for d in free if d > now.date()]
+    if not _turned_down(s): return [(days[0], "morning"), (days[0], "evening")]
+    day = date.fromisoformat(s.draft["day"])
+    after = next((d for d in days if d > day), days[0])
+    same = [(day, x) for x in agent.open_slots(day, now) if x != s.draft["slot"]] if day in free else []
+    return same + ([(after, "morning"), (after, "evening")] if after != day else [])
+
+
+def _turned_down(s: State) -> bool:
+    return s.stage == "open" and s.proposal == "reattempt" and {"day", "slot"} <= s.draft.keys()
 
 
 def _question(s: State, ndr: dict, now: datetime, lang: str) -> tuple[str, dict[str, tuple[str, str]]]:
     """What to say, and for each key its label and the message it sends."""
     key = lambda name: KEYS[name][lang]
     if s.stage == "confirm": return agent.readback(replace(s, language=lang)), {"1": key("yes"), "2": key("no"), "9": key("stop")}
+    booked = {"reattempt", "rto"} & {*s.written}
+    if booked and (s.recall or s.stage == "open"):              # a call about a settled delivery: a booked slot is moved by a person
+        text = say("status_rto", lang) if "rto" in s.written else say("status_booked", lang, day=fmt(date.fromisoformat(s.draft["day"])), slot=SLOT[s.draft["slot"]][lang])
+        cancel = {"4": key("rto")} if "rto" in s.allowed and s.outcome in ("reattempt", "address_update") else {}
+        return text, cancel | {"5": key("human"), "9": key("stop")}
     slot_due = s.outcome in ("address_update", "prepaid") and "reattempt" not in s.written and "reattempt" in s.allowed
     if s.stage == "closed" and s.outcome != "no_reply" and not slot_due:
-        if s.outcome in ("reattempt", "address_update", "prepaid", "rto"):
+        if s.outcome in ("reattempt", "address_update", "prepaid", "rto") and not s.last_agent.startswith(say("handoff", s.language)):
             return agent.confirmation(s.outcome, {**s.draft, "date": s.draft.get("day")}, lang), {}
         return say({"opt_out": "opted_out", "abuse": "close_politely"}.get(s.outcome, "handoff"), lang), {}
     keys, fixed = {}, next((w for w in reversed(s.written) if w in ("address_update", "prepaid")), None)
     text = agent.confirmation(fixed, s.draft, lang) if fixed else WORDS["hello"][lang].format(brand=ndr["brand"])
     if ndr["reason_code"] == "ADDRESS_ISSUE" and "address_update" not in s.written: text += " " + WORDS["address"][lang]
     elif "reattempt" in s.allowed:
-        day = fmt(_next_day(s, now))
-        for k, slot in (("1", "morning"), ("2", "evening")):
-            keys[k] = (KEYS["slot"][lang].format(day=day, slot=SLOT[slot][lang]), f"{day} {SLOT[slot][lang]}")
+        for k, (day, slot) in enumerate(_times(s, now), 1):
+            keys[str(k)] = (KEYS["slot"][lang].format(day=fmt(day), slot=SLOT[slot][lang]), f"{fmt(day)} {SLOT[slot][lang]}")
+        if _turned_down(s): return WORDS["other_time"][lang], keys | {"5": key("human"), "9": key("stop")}
         if "prepaid" in s.allowed and not fixed: keys["3"] = key("prepaid")
     if "rto" in s.allowed and not fixed: keys["4"] = key("rto")
     return text, keys | {"5": key("human"), "9": key("stop")}

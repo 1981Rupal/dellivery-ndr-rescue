@@ -55,6 +55,8 @@ function phoneCall({ url, language, brand, onChange }) {
     });
   }
 
+  const unlock = () => speech?.speak(new SpeechSynthesisUtterance(""));      // phones let a page speak only after a tap
+
   const round = (cls, text, onclick) => make("button", { className: "round " + cls, type: "button", onclick }, make("i", { ariaHidden: "true", innerHTML: '<svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor"><path d="M6.6 10.8a15 15 0 0 0 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.2.4 2.4.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1A17 17 0 0 1 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.2.2 2.4.6 3.6.1.3 0 .7-.2 1z"/></svg>' }), text);
   function who(text) { return make("div", { className: "who" }, make("div", { className: "face", textContent: "D", ariaHidden: "true" }), make("h2", { textContent: "Dellivery" }), make("p", { textContent: text })); }
 
@@ -67,7 +69,7 @@ function phoneCall({ url, language, brand, onChange }) {
     quiet(); shown = key; box.hidden = false;
     words = CALL_WORDS[language()] || CALL_WORDS.en;
     if (call.status === "ringing") {
-      const start = () => { speech?.speak(new SpeechSynthesisUtterance("")); tell({ status: "answered" }); };   // phones let a page speak only after a tap
+      const start = () => { unlock(); tell({ status: "answered" }); };
       box.replaceChildren(who(words.incoming), make("div", { className: "rounds" }, round("no", words.decline, () => tell({ status: "declined" })), round("yes ringing", words.answer, start)));
       ring(); later(() => tell({ status: "missed" }), 45000);
       return;
@@ -87,5 +89,6 @@ function phoneCall({ url, language, brand, onChange }) {
   addEventListener("keydown", (e) => { if (!box.hidden && /^\d$/.test(e.key) && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); box.onkey?.(e.key); } });
   addEventListener("pagehide", () => { if (shown.includes("answered")) navigator.sendBeacon(url, new Blob(['{"status":"ended"}'], { type: "application/json" })); });
   speech?.getVoices();                            // browsers load the list on the first ask
+  show.dial = () => { unlock(); tell({ status: "dialled" }); };
   return show;
 }

@@ -86,7 +86,7 @@ const NOTES = {
   tms_blocked: (d) => `${ACTION[d.action]} blocked: ${d.why}`,
   outcome: (d) => OUTCOME[d.outcome] || d.outcome,
   takeover: () => "Ops took over", release: () => "Handed back to the agent", ops_resolved: () => "Closed by ops",
-  call: (d) => ({ ringing: `${d.by === "ops" ? "Ops asked the agent to call" : "No reply to the reminder, so the agent called"} the customer`, answered: "Customer answered the call", missed: "Call not answered", declined: "Customer declined the call", ended: "Call ended" })[d.status],
+  call: (d) => ({ ringing: `${d.by === "ops" ? "Ops asked the agent to call" : "No reply to the reminder, so the agent called"} the customer`, answered: d.by === "customer" ? "Customer called the agent" : "Customer answered the call", missed: "Call not answered", declined: "Customer declined the call", ended: "Call ended" })[d.status],
   llm: () => "Read by the AI model, personal details masked", skipped: (d) => `Not contacted: ${d.why}`,
 };
 function line(e) {
@@ -105,23 +105,23 @@ async function drawTalk() {
   if (id !== current || state === drawn) return;   // nothing new: keep scroll position and typed text
   const typed = $("say")?.value || "", newChat = !drawn.startsWith(id);
   drawn = state; shown = c;
-  const human = c.mode === "human", optedOut = c.outcome === "opt_out";
+  const human = c.mode === "human", optedOut = c.outcome === "opt_out", stopped = c.stage === "closed" || c.needs_ops;
   const log = el("div", { className: "log" }, ...c.events.map(line));
-  const reply = el(human && !optedOut ? "form" : "div", { className: "reply" });     // a form would reload the page on a click
+  const reply = el((human || stopped) && !optedOut ? "form" : "div", { className: "reply" });
+  const call = el("button", { className: "btn", type: "button", disabled: !!c.call_blocked, textContent: c.called ? "Call again" : "Call the customer", title: c.call_blocked || "Rings under Customer's phone", onclick: () => { sideTab = "phone"; drawSide(); act("call", {}); } });
   if (optedOut) reply.append(el("p", { textContent: "This customer opted out, so nobody can message them." }));
-  else if (human) {
-    reply.append(el("input", { className: "field", id: "say", value: typed, required: true, maxLength: 2000, placeholder: "Write to the customer", "aria-label": "Write to the customer", autocomplete: "off" }), el("button", { className: "btn main", textContent: "Send" }));
+  else if (human || stopped) {              // the agent has stopped, so writing needs no takeover first
+    reply.append(el("input", { className: "field", id: "say", value: typed, required: true, maxLength: 2000, placeholder: "Write to the customer", "aria-label": "Write to the customer", autocomplete: "off" }), el("button", { className: "btn main", textContent: "Send" }), call);
     if (c.channel === "eval") reply.append(el("p", { textContent: "This chat came through the test hooks, so the agent keeps answering too." }));
     reply.onsubmit = async (e) => { e.preventDefault(); const text = $("say").value; $("say").value = ""; if (!(await act("messages", { text }))) $("say").value = text; };
-  } else reply.append(el("p", { textContent: c.needs_ops ? "The agent has stopped here. Take over to write to the customer." : c.stage === "closed" ? "The agent has finished. Take over to write to the customer." : c.replied ? "The agent is replying. Take over to write to the customer yourself." : "Waiting for the customer. Take over to write to them yourself." }),
-    c.stage === "closed" || c.needs_ops ? "" : el("button", { className: "btn", disabled: c.reminded, textContent: c.reminded ? "Reminder sent" : "Send the one reminder", onclick: () => act("remind", {}) }),
-    c.stage === "closed" && c.call_blocked ? "" : el("button", { className: "btn", disabled: !!c.call_blocked, textContent: "Call the customer", title: c.call_blocked || "Rings under Customer's phone", onclick: () => { sideTab = "phone"; drawSide(); act("call", {}); } }));
+  } else reply.append(el("p", { textContent: c.replied ? "The agent is replying. Take over to write to the customer yourself." : "Waiting for the customer. Take over to write to them yourself." }),
+    el("button", { className: "btn", disabled: c.reminded, textContent: c.reminded ? "Reminder sent" : "Send the one reminder", onclick: () => act("remind", {}) }), call);
   $("talk").replaceChildren(
     el("div", { className: "head" },
       el("div", {}, el("button", { className: "btn back", textContent: "Back", onclick: () => $("inbox").classList.remove("reading") }),
         el("div", {}, el("h2", { textContent: c.ndr.customer.name }), el("p", { textContent: `${c.awb}, ${LANGUAGE[c.language]}` })),
         el("span", { className: "grow" }), statusTag(c),
-        optedOut ? null : el("button", { className: "btn" + (human ? "" : " main"), textContent: human ? "Hand back to agent" : "Take over", onclick: () => act("takeover", { human: !human }) })),
+        optedOut || (stopped && !human) ? null : el("button", { className: "btn" + (human ? "" : " main"), textContent: human ? "Hand back to agent" : "Take over", onclick: () => act("takeover", { human: !human }) })),
       journey(c)),
     log, reply);
   log.scrollTop = 1e9;
@@ -158,7 +158,7 @@ function drawSide() {
   const facts = el("div", { className: "facts" }, el("dl", {},
     fact("Status", now.status, was.next), fact("Next attempt", now.next, was.next), fact("Address", now.address || "Not given", was.address), fact("Payment", now.pay, was.pay),
     fact("Brand", c.brand), fact("Item", (c.ndr.items || []).map((i) => i.name).join(", ") || "Not given"), fact("Why it failed", c.ndr.courier_remark || REASON[c.reason] || c.reason), phoneFact(c.ndr.customer.phone)));
-  if (c.outcome !== "opt_out" && (c.mode === "human" || c.needs_ops)) {
+  if (c.outcome !== "opt_out" && (c.mode === "human" || c.needs_ops || c.stage === "closed")) {
     const date = el("input", { type: "date", className: "field", id: "date", required: true, "aria-label": "Date" });
     const slot = el("select", { className: "field", "aria-label": "Slot" }, option("morning", "Morning"), option("afternoon", "Afternoon"), option("evening", "Evening"));
     const book = el("form", {}, date, slot, el("button", { className: "btn main", textContent: "Book re-attempt" }));

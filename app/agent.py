@@ -51,6 +51,8 @@ class State:
     call: str | None = None          # ringing | answered | missed | declined | ended (see voice.py)
     called_at: float = 0
     calls: int = 0
+    unanswered: int = 0              # calls in a row that nobody answered
+    recall: bool = False             # this call reached a delivery that is already settled
     written: list[str] = field(default_factory=list)  # actions the TMS has accepted
     last_agent: str = ""
     allowed: list[str] = field(default_factory=lambda: ["reattempt", "address_update", "prepaid", "rto"])
@@ -143,7 +145,7 @@ async def _handle(s: State, text: str, ndr: dict, tms: Tms, llm, now: datetime) 
 
     i = u.intents
     if "opt_out" in i:
-        s.stage, s.outcome = "closed", "opt_out"   # stop messaging even if the TMS call fails
+        s.stage, s.outcome, s.needs_ops = "closed", "opt_out", False   # nobody may write now. Stop messaging even if the TMS call fails
         try: await tms.write("opt_out", ndr, {})
         except TmsError: s.needs_ops = True
         return say("opted_out", lang)
@@ -156,6 +158,9 @@ async def _handle(s: State, text: str, ndr: dict, tms: Tms, llm, now: datetime) 
 
     if s.stage == "confirm" and _agrees(s, u, text, now): return await _execute(s, ndr, tms, now)
     if s.stage == "confirm" and i == {"no"}:
+        if s.proposal == "rto" and "reattempt" in s.written:         # the booking they thought of cancelling stands
+            s.stage = "closed"
+            return say("status_booked", lang, day=fmt(date.fromisoformat(s.draft["day"])), slot=SLOT[s.draft["slot"]][lang])
         s.stage, s.asked = "open", "address" if s.proposal == "address_update" else None
         return say("ask_change", lang)
 

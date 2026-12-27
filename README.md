@@ -72,7 +72,9 @@ The live console is a shared demo on sandbox data. The pilot customers' replies 
 3. Answer, press a key for a slot, listen to the read-back, then press 1 to confirm.
 4. The booking, and every key pressed, appears in the timeline.
 
-Without step 2, the agent calls by itself when a customer ignores the reminder: once, and only between 9 am and 9 pm for pilot customers.
+The customer can also start the call, with the **Call** button at the top of their chat. **Call again** rings them after a finished call. It tells them what is booked, and never books a second time.
+
+Without any click, the agent calls by itself when a customer ignores the reminder: once, and only between 9 am and 9 pm for pilot customers.
 
 ## Test it with your own data
 ### Your own shipments
@@ -128,7 +130,7 @@ Every setting is explained in [.env.example](.env.example).
 ### Tests
 | Command | What it checks |
 |---|---|
-| `python -m pytest` | 294 tests: conversations, and end to end against a fake TMS that fails and loses replies |
+| `python -m pytest` | 303 tests: conversations, and end to end against a fake TMS that fails and loses replies |
 | `python -m evals.run` | The 300 sample conversations and four safety rules |
 | `python scripts/smoke.py [app url]` | 8 customers through a running app, with each result checked in the real TMS sandbox |
 

@@ -77,7 +77,7 @@ def ops(request: Request, cred: HTTPBasicCredentials | None = Depends(HTTPBasic(
 
 class Text(BaseModel): text: str = Field(min_length=1, max_length=2000)
 class Call(BaseModel):                       # a new status, or a key and the question it answers
-    status: Literal["answered", "declined", "missed", "ended"] = "ended"
+    status: Literal["answered", "declined", "missed", "ended", "dialled"] = "ended"
     key: str | None = Field(None, pattern=r"^\d$")
     step: int = 0
 class OpsText(Text): sure: bool = False      # a second click, when the text sounds like a promise
@@ -135,7 +135,7 @@ async def chat_read(cid: str, after: int = 0, s: Service = Depends(svc)):
     waiting = conv["stage"] == "confirm" and conv["mode"] == "bot"
     rows = [{"id": e["id"], "at": e["at"], "from": "me" if e["kind"] == "customer" else "them", "text": e["data"]["text"]}
             for e in s.store.timeline(cid, after) if e["kind"] in ("customer", "agent", "ops")]
-    return {"brand": conv["brand"], "language": conv["language"], "messages": rows, "quick": QUICK[conv["language"]] if waiting else [], "call": s.call_view(conv)}
+    return {"brand": conv["brand"], "language": conv["language"], "messages": rows, "quick": QUICK[conv["language"]] if waiting else [], "call": s.call_view(conv), "can_call": s.can_call(conv)}
 
 @app.post("/api/chat/{cid}")
 async def chat_send(cid: str, b: Text, s: Service = Depends(svc)):
@@ -237,7 +237,7 @@ async def sandbox(b: Sandbox, s: Service = Depends(svc)):
 @app.get("/api/ops/conversations/{cid}", dependencies=[Depends(ops)])
 async def detail(cid: str, s: Service = Depends(svc)):
     c = found(s, cid); c.pop("tms_api_key"); state = c.pop("state")
-    return c | {"reminded": state["reminded"], "call_blocked": s.call_blocked(c, State(**state))} | {"events": s.store.timeline(cid)}
+    return c | {"reminded": state["reminded"], "called": state.get("calls", 0) > 0, "call_blocked": s.call_blocked(c, State(**state))} | {"events": s.store.timeline(cid)}
 
 @app.post("/api/ops/conversations/{cid}/takeover", dependencies=[Depends(ops)])
 async def takeover(cid: str, b: Takeover, s: Service = Depends(svc)): found(s, cid); await s.takeover(cid, b.human); return {"ok": True}

@@ -7,6 +7,8 @@ import pytest
 from tests.test_app import A, Rig, ndr          # first: it sets the test environment
 from app import agent, config, voice
 
+def tomorrow(): return [d for d in agent.valid_days(datetime.now(agent.IST)) if d > datetime.now(agent.IST).date()][0]
+
 LANGUAGES = ["en", "hinglish", "hi", "ta"]
 
 
@@ -52,7 +54,10 @@ def test_person_stop_and_change(lang):
         assert rig.svc.store.get(cid)["outcome"] == "opt_out" and [a[1] for a in rig.tms.applied] == ["opt-out"]
         assert (await rig.web.post(f"/api/ops/conversations/{cid}/call", json={}, auth=A)).status_code == 409
         rig, cid, phone = await ringing(lang); first = await phone.answer(); await phone.press("1"); again = await phone.press("2")
-        assert not rig.tms.applied and again["keys"]["1"] != first["keys"]["1"]    # another day is offered
+        assert not rig.tms.applied and set(again["keys"]) == set("123459")          # the rest of that day, then the next one
+        assert again["keys"]["2"] == first["keys"]["2"] and first["keys"]["1"] not in again["keys"].values()
+        await phone.press("2"); await phone.press("1")
+        assert rig.tms.applied[0][2]["slot"] == "evening" and rig.svc.store.get(cid)["state"]["draft"]["day"] == str(tomorrow())
     asyncio.run(go())
 
 def test_a_double_tap_books_nothing():
@@ -103,10 +108,48 @@ def test_who_is_not_called():
         assert (await call(cid)).status_code == 200 and (await call(cid)).status_code == 409     # already ringing
         phone = Phone(rig, cid); await phone.send(status="declined"); assert await phone.view() is None
         assert (await call(cid)).status_code == 200; await rig.svc.takeover(cid, True)
-        assert await phone.view() is None and (await call(cid)).status_code == 409                # ops are writing
-        await phone.press("1", 0); assert not rig.tms.applied
-        await rig.svc.takeover(cid, False); await phone.send(status="missed"); assert (await call(cid)).status_code == 200
-        await phone.send(status="missed"); assert (await call(cid)).status_code == 409            # three calls are enough
+        assert await phone.view() is None; await phone.press("1", 0); assert not rig.tms.applied  # taking over ends the call
+        assert (await call(cid)).status_code == 200; await phone.send(status="missed")            # but ops can ring again
+        assert (await call(cid)).status_code == 409                                               # three in a row without an answer
+        await phone.send(status="dialled"); await phone.send(status="ended"); assert (await call(cid)).status_code == 200
+    asyncio.run(go())
+
+@pytest.mark.parametrize("lang", LANGUAGES)
+def test_the_customer_can_call_us(lang):
+    async def go():
+        rig = Rig([ndr(preferred_language=lang)]); cid = await rig.demo(preferred_language=lang); phone = Phone(rig, cid)
+        assert (await rig.web.get(phone.url)).json()["can_call"]
+        assert (await phone.send(status="dialled"))["status"] == "answered"
+        await phone.press("2"); await phone.press("1"); assert len(rig.tms.applied) == 1
+        await rig.svc.receive(cid, "STOP")
+        assert not (await rig.web.get(phone.url)).json()["can_call"]
+        await phone.send(status="ended"); await phone.send(status="dialled"); assert await phone.view() is None
+    asyncio.run(go())
+
+@pytest.mark.parametrize("lang", LANGUAGES)
+def test_a_second_call_after_a_booking_never_books_again(lang):
+    async def go():
+        rig, cid, phone = await ringing(lang); await phone.answer(); await phone.press("1"); await phone.press("1"); await phone.send(status="ended")
+        await rig.svc.call_now(cid); again = await phone.answer()
+        assert set(again["keys"]) == set("459") and str(tomorrow().day) in again["text"]
+        asked = await phone.press("4"); assert set(asked["keys"]) == set("129")
+        kept = await phone.press("2"); assert not kept["keys"] and str(tomorrow().day) in kept["text"]    # the booking stands
+        assert rig.svc.store.get(cid)["stage"] == "closed" and len(rig.tms.applied) == 1
+        await phone.send(status="ended"); await phone.send(status="dialled"); assert not (await phone.press("5"))["keys"]
+        assert rig.svc.store.get(cid)["needs_ops"]
+        await phone.send(status="ended"); await phone.send(status="dialled"); await phone.press("4"); await phone.press("1")
+        assert [a[1] for a in rig.tms.applied] == ["reattempt", "rto"] and not rig.svc.store.get(cid)["needs_ops"]
+    asyncio.run(go())
+
+def test_a_second_call_after_a_handoff_can_settle_it():
+    async def go():
+        rig, cid, phone = await ringing(); await phone.answer(); await phone.press("5"); await phone.send(status="ended")
+        assert (await rig.web.post(f"/api/ops/conversations/{cid}/messages", json={"text": "We will call you"}, auth=A)).status_code == 200   # no takeover needed
+        assert rig.svc.store.get(cid)["mode"] == "human"
+        await rig.svc.call_now(cid); await phone.answer()
+        assert rig.svc.store.get(cid)["needs_ops"]                                 # hanging up now must not lose it
+        await phone.press("1"); await phone.press("1"); conv = rig.svc.store.get(cid)
+        assert conv["outcome"] == "reattempt" and not conv["needs_ops"] and len(rig.tms.applied) == 1
     asyncio.run(go())
 
 def test_a_call_after_no_reply_reopens_the_chat(monkeypatch):

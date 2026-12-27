@@ -104,13 +104,16 @@ class Service:
         # Opt-out is honoured even while a human is driving.
         stop = "opt_out" in understand(text, datetime.now(IST).date()).intents
         # A takeover silences the agent, except in a test-hook chat: the caller is waiting for the reply.
-        if conv["mode"] == "human" and conv["channel"] != "eval" and not stop: return []
+        # A key on a call is the agent's own question being answered.
+        if conv["mode"] == "human" and conv["channel"] != "eval" and not stop and "key" not in how: return []
         rules = self.brand(conv["brand"], conv["channel"])   # a change in the console applies from the next message
         s.allowed, s.languages, s.tone, s.support = (rules[k] for k in ("allowed_actions", "languages", "tone", "support"))
         if s.outcome == "no_reply" and not conv["resolved_at"]:      # a late answer, and the desk has not dealt with it
             s.stage, s.outcome, s.needs_ops = "open", None, False
-        calls, port = s.llm_calls, Port(self, conv)
+        s.recall = False
+        calls, done, port = s.llm_calls, len(s.written), Port(self, conv)
         replies = await agent.handle(s, text, conv["ndr"], port, self.llm, datetime.now(IST))
+        if "key" in how and len(s.written) > done: s.needs_ops = False      # the call settled what the desk was waiting for
         s.needs_ops |= port.check
         if s.llm_calls > calls: self.store.event(cid, "llm", note="masked message classified by LLM")
         if s.outcome == "opt_out": self._opt_out(conv)
@@ -130,10 +133,8 @@ class Service:
         """Why this customer cannot be called now."""
         if conv["channel"] == "eval": return "This chat belongs to an automated test. Use New test shipment instead"
         if s.outcome == "opt_out" or self.opted_out(conv["tenant"], conv["ndr"], conv["channel"]): return "Customer opted out"
-        if conv["mode"] != "bot": return "Hand the chat back to the agent first"
-        if s.stage == "closed" and (s.outcome != "no_reply" or conv["resolved_at"]): return "This chat is already settled"
         if self.calling(s): return "A call is already in progress"
-        if s.calls >= voice.MAX_CALLS: return f"This customer was already called {s.calls} times"
+        if s.unanswered >= voice.MAX_UNANSWERED: return f"The last {s.unanswered} calls were not answered"
         if conv["channel"] == "pilot" and datetime.now(IST).hour not in voice.HOURS: return "Customers are called only between 9 am and 9 pm"
 
     @staticmethod
@@ -146,7 +147,7 @@ class Service:
         self._save(conv, s)
 
     def _ring(self, conv: dict, s: State, by: str):
-        s.called_at, s.calls = ts(), s.calls + 1
+        s.called_at, s.calls, s.unanswered = ts(), s.calls + 1, s.unanswered + 1
         self._call(conv, s, "ringing", by=by)
 
     async def call_now(self, cid: str):
@@ -158,22 +159,34 @@ class Service:
     def call_view(self, conv: dict) -> dict | None:
         """What the customer's page shows of the call. `step` changes after every message."""
         s = State(**conv["state"])
-        if conv["mode"] != "bot" or not self.calling(s): return None
+        if not self.calling(s): return None
         if s.call == "ringing": return {"status": "ringing", "id": s.calls, "voice": s.language}
         return {"status": "answered", "id": s.calls, "step": self.store.last_event(conv["id"])} | voice.script(s, conv["ndr"], datetime.now(IST))
 
     async def call_status(self, cid: str, status: str):
-        """The customer answers, declines, misses or ends the call."""
+        """The customer answers, declines, misses or ends our call, or calls us."""
         async with self.chat(cid):
             conv = self.store.get(cid); s = State(**conv["state"])
-            if (status == "ended") == (s.call == "answered") and s.call in ("ringing", "answered") and conv["mode"] == "bot": self._call(conv, s, status)
+            if status == "dialled":
+                if not self.can_call(conv) or self.calling(s): return
+                s.called_at, s.calls = ts(), s.calls + 1
+            elif s.call not in ("ringing", "answered") or (status == "ended") != (s.call == "answered"): return
+            if status in ("answered", "dialled"):
+                s.unanswered, s.recall = 0, bool({"reattempt", "rto"} & {*s.written})
+                # A chat that ended without an answer starts again. The desk keeps it until something is saved.
+                if s.outcome in ("no_reply", "handoff", "abuse") and not s.recall: s.stage, s.outcome, s.confused = "open", None, 0
+            self._call(conv, s, "answered" if status == "dialled" else status, **({"by": "customer"} if status == "dialled" else {}))
+
+    def can_call(self, conv: dict) -> bool:
+        """Can the customer call us? Yes, unless they asked us to stop."""
+        return conv["outcome"] != "opt_out" and not self.opted_out(conv["tenant"], conv["ndr"], conv["channel"])
 
     async def press(self, cid: str, key: str, step: int):
         """A key during the call. It must answer the question that was asked last: "1" picks a slot and then
         means yes, so a double tap would otherwise confirm something nobody has heard yet."""
         async with self.chat(cid):
             conv = self.store.get(cid); s = State(**conv["state"])
-            if conv["mode"] != "bot" or not self.calling(s) or s.call != "answered" or step != self.store.last_event(cid): return
+            if not self.calling(s) or s.call != "answered" or step != self.store.last_event(cid): return
             if text := voice.message(s, conv["ndr"], datetime.now(IST), key): await self._receive(conv, text, key=key)
 
     # ---- opt-out ----
@@ -307,6 +320,8 @@ class Service:
     # ---- ops ----
     async def takeover(self, cid: str, human: bool):
         async with self.chat(cid):              # waits for a reply in progress
+            conv = self.store.get(cid); s = State(**conv["state"])
+            if human and self.calling(s): self._call(conv, s, "ended")
             self.store.update(cid, mode="human" if human else "bot")
             self.store.event(cid, "takeover" if human else "release")
 
@@ -316,7 +331,9 @@ class Service:
         async with self.chat(cid):
             conv = self.store.get(cid)
             if self.opted_out(conv["tenant"], conv["ndr"], conv["channel"]): raise PermissionError("Customer opted out")
-            if conv["mode"] != "human": raise PermissionError("Take over first")
+            if conv["mode"] != "human":
+                if conv["stage"] != "closed" and not conv["needs_ops"]: raise PermissionError("Take over first")
+                self.store.update(cid, mode="human"); self.store.event(cid, "takeover")      # the agent has stopped, so nobody is interrupted
             self.store.event(cid, "ops", text=text, **({"promise": True} if promise else {}))
             self.store.update(cid)
 
