@@ -26,7 +26,7 @@ Worth trying next: a five-digit pincode, `give me 10% off`, `mera order kab aaye
 
 Files uploaded on **Quality** are only scored. They never change the inbox or the TMS. The console has the same steps under **How to test**.
 
-The live console is a shared demo on sandbox data, so another visitor may have changed a chat or a brand setting.
+The live console is a shared demo on sandbox data. The pilot customers' replies were typed by us as a test, so the numbers show the app working, not how real customers behave. Anyone can use the console, so another visitor may have changed a chat or a brand setting.
 
 ## What it does
 - **Handles all five failure reasons:** not reachable, address issue, wants it later, refused, cash not ready.
