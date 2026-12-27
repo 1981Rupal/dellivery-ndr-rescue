@@ -48,6 +48,9 @@ class State:
     confused: int = 0
     bad_pincodes: int = 0
     reminded: bool = False
+    call: str | None = None          # ringing | answered | missed | declined | ended (see voice.py)
+    called_at: float = 0
+    calls: int = 0
     written: list[str] = field(default_factory=list)  # actions the TMS has accepted
     last_agent: str = ""
     allowed: list[str] = field(default_factory=lambda: ["reattempt", "address_update", "prepaid", "rto"])
@@ -191,7 +194,7 @@ async def _handle(s: State, text: str, ndr: dict, tms: Tms, llm, now: datetime) 
         return say("close_politely", lang) + _support(s)
     if s.stage == "confirm" and "yes" in i and not "want" in i:      # a yes with something else in it: read it back again
         s.confused += 1
-        return _handoff(s) if s.confused >= MAX_CONFUSED else _readback(s)
+        return _handoff(s) if s.confused >= MAX_CONFUSED else readback(s)
     if i & {"want", "yes"} and s.asked in ADDRESS_STEPS and s.confused < MAX_CONFUSED - 1:      # "yes" is not an address
         s.confused += 1
         return await _address(s, tms)
@@ -208,7 +211,7 @@ async def _handle(s: State, text: str, ndr: dict, tms: Tms, llm, now: datetime) 
 
 async def _next_question(s: State, ndr: dict, tms: Tms, now: datetime) -> str:
     """Where we were, so an aside does not lose the thread."""
-    if s.stage == "confirm": return _readback(s)
+    if s.stage == "confirm": return readback(s)
     if s.asked in ("address", "line1", "landmark"): return await _address(s, tms)
     if ndr["reason_code"] == "CUSTOMER_REFUSED": return say("ask_keep", s.language)
     return _slot(s, now)
@@ -328,7 +331,7 @@ def _slot(s: State, now: datetime) -> str:
 def _propose(s: State, action: str) -> str:
     if action not in s.allowed: return _handoff(s)
     s.stage, s.proposal, s.asked = "confirm", action, None
-    return _readback(s)
+    return readback(s)
 
 
 def _values(s: State) -> dict:
@@ -348,7 +351,7 @@ def confirmation(action: str, payload: dict, lang: str) -> str:
     return say(f"done_{action}", lang, **values)
 
 
-def _readback(s: State) -> str:
+def readback(s: State) -> str:
     return say(f"confirm_{s.proposal}", s.language, **_values(s))
 
 

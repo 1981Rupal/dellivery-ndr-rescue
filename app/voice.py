@@ -1,0 +1,100 @@
+"""One voice call for a customer who does not reply.
+
+A call is a second way into the same chat. A key sends the words a customer would type, so the
+read-back, the yes, STOP and the TMS guards all work as they do in the chat. Nothing here can book.
+
+It rings on the customer's chat page, not on a phone line. A phone provider would use the same two
+things: `script()` to speak, and `Service.press()` for the key.
+"""
+import re
+from dataclasses import replace
+from datetime import date, datetime
+
+from . import agent
+from .agent import State
+from .replies import SLOT, fmt, say
+
+RING_SECONDS, MAX_CALLS = 45, 3
+HOURS = range(9, 21)              # IST. Nobody is called at night
+
+# What the call says before each key, and the message that key sends.
+WORDS = {
+    "hello": {"en": "Hello. This is an automated call from Dellivery about your {brand} order. We could not deliver it.",
+              "hinglish": "Namaste. Yeh Dellivery ki automatic call hai, aapke {brand} order ke baare mein. Delivery nahi ho payi.",
+              "hi": "नमस्ते। यह Dellivery की ऑटोमैटिक कॉल है, आपके {brand} ऑर्डर के बारे में। डिलीवरी नहीं हो पाई।",
+              "ta": "வணக்கம். உங்கள் {brand} ஆர்டர் பற்றி Dellivery-யின் தானியங்கி அழைப்பு. டெலிவரி செய்ய முடியவில்லை."},
+    "address": {"en": "We need your full address. Please type it in the chat after this call.",
+                "hinglish": "Humein aapka poora address chahiye. Call ke baad chat mein likh dijiye.",
+                "hi": "हमें आपका पूरा पता चाहिए। कॉल के बाद चैट में लिख दीजिए।",
+                "ta": "உங்கள் முழு முகவரி தேவை. அழைப்புக்குப் பிறகு அரட்டையில் எழுதவும்."},
+    "check_address": {"en": "Please check the new address on your screen.", "hinglish": "Screen par naya address dekh lijiye.",
+                      "hi": "स्क्रीन पर नया पता देख लीजिए।", "ta": "திரையில் உள்ள புதிய முகவரியைச் சரிபார்க்கவும்."},
+    "press": {"en": "{label}, press {key}.", "hinglish": "{label} {key} dabaiye.", "hi": "{label} {key} दबाइए।", "ta": "{label} {key} அழுத்தவும்."},
+}
+KEYS = {   # key: (label, message)
+    "prepaid": {"en": ("To pay online", "I will pay online"), "hinglish": ("Online payment ke liye", "mujhe online payment karna hai"),
+                "hi": ("ऑनलाइन भुगतान के लिए", "ऑनलाइन भुगतान करूँगा"), "ta": ("ஆன்லைனில் பணம் செலுத்த", "ஆன்லைனில் பணம் செலுத்துகிறேன்")},
+    "rto": {"en": ("To return the order", "please return it"), "hinglish": ("Order wapas karne ke liye", "order wapas kar do"),
+            "hi": ("ऑर्डर वापस करने के लिए", "ऑर्डर वापस कर दो"), "ta": ("ஆர்டரைத் திருப்பி அனுப்ப", "ஆர்டரை ரத்து செய்யுங்க")},
+    "human": {"en": ("To talk to our team", "I want to talk to a person"), "hinglish": ("Hamari team se baat ke liye", "kisi se baat karni hai"),
+              "hi": ("हमारी टीम से बात के लिए", "किसी से बात करनी है"), "ta": ("எங்கள் குழுவுடன் பேச", "ஆளிடம் பேச வேண்டும்")},
+    "stop": {"en": ("To stop all messages and calls", "STOP"), "hinglish": ("Message aur call band karne ke liye", "STOP"),
+             "hi": ("संदेश और कॉल बंद करने के लिए", "STOP"), "ta": ("செய்திகளையும் அழைப்புகளையும் நிறுத்த", "STOP")},
+    "yes": {"en": ("To confirm", "yes"), "hinglish": ("Confirm karne ke liye", "haan"), "hi": ("पुष्टि करने के लिए", "हाँ"), "ta": ("உறுதிப்படுத்த", "ஆம்")},
+    "no": {"en": ("To change it", "no"), "hinglish": ("Badalne ke liye", "nahi"), "hi": ("बदलने के लिए", "नहीं"), "ta": ("மாற்ற", "இல்லை")},
+    "slot": {"en": "For {day}, {slot}", "hinglish": "{day}, {slot} ke liye", "hi": "{day}, {slot} के लिए", "ta": "{day}, {slot} டெலிவரிக்கு"},
+}
+DAYS = {"en": "Monday Tuesday Wednesday Thursday Friday Saturday Sunday", "hi": "सोमवार मंगलवार बुधवार गुरुवार शुक्रवार शनिवार रविवार",
+        "ta": "திங்கட்கிழமை செவ்வாய்க்கிழமை புதன்கிழமை வியாழக்கிழமை வெள்ளிக்கிழமை சனிக்கிழமை ஞாயிற்றுக்கிழமை"}
+MONTHS = {"en": "January February March April May June July August September October November December",
+          "hi": "जनवरी फ़रवरी मार्च अप्रैल मई जून जुलाई अगस्त सितंबर अक्टूबर नवंबर दिसंबर",
+          "ta": "ஜனவரி பிப்ரவரி மார்ச் ஏப்ரல் மே ஜூன் ஜூலை ஆகஸ்ட் செப்டம்பர் அக்டோபர் நவம்பர் டிசம்பர்"}
+SHORT_DAY, SHORT_MONTH = "Mon Tue Wed Thu Fri Sat Sun".split(), "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+
+
+def aloud(text: str, lang: str) -> str:
+    """"Tue 29 Dec" in full, in the language of the voice."""
+    return re.sub(rf"({'|'.join(SHORT_DAY)}) (\d+) ({'|'.join(SHORT_MONTH)})",
+                  lambda m: f"{DAYS[lang].split()[SHORT_DAY.index(m[1])]} {m[2]} {MONTHS[lang].split()[SHORT_MONTH.index(m[3])]}", text)
+
+
+def _next_day(s: State, now: datetime) -> date:
+    """The next free day, or the one after the day they just turned down."""
+    days = [d for d in agent.valid_days(now) if d > now.date()]
+    return next((d for d in days if "day" in s.draft and d > date.fromisoformat(s.draft["day"])), days[0])
+
+
+def _question(s: State, ndr: dict, now: datetime, lang: str) -> tuple[str, dict[str, tuple[str, str]]]:
+    """What to say, and for each key its label and the message it sends."""
+    key = lambda name: KEYS[name][lang]
+    if s.stage == "confirm": return agent.readback(replace(s, language=lang)), {"1": key("yes"), "2": key("no"), "9": key("stop")}
+    slot_due = s.outcome in ("address_update", "prepaid") and "reattempt" not in s.written and "reattempt" in s.allowed
+    if s.stage == "closed" and s.outcome != "no_reply" and not slot_due:
+        if s.outcome in ("reattempt", "address_update", "prepaid", "rto"):
+            return agent.confirmation(s.outcome, {**s.draft, "date": s.draft.get("day")}, lang), {}
+        return say({"opt_out": "opted_out", "abuse": "close_politely"}.get(s.outcome, "handoff"), lang), {}
+    keys, fixed = {}, next((w for w in reversed(s.written) if w in ("address_update", "prepaid")), None)
+    text = agent.confirmation(fixed, s.draft, lang) if fixed else WORDS["hello"][lang].format(brand=ndr["brand"])
+    if ndr["reason_code"] == "ADDRESS_ISSUE" and "address_update" not in s.written: text += " " + WORDS["address"][lang]
+    elif "reattempt" in s.allowed:
+        day = fmt(_next_day(s, now))
+        for k, slot in (("1", "morning"), ("2", "evening")):
+            keys[k] = (KEYS["slot"][lang].format(day=day, slot=SLOT[slot][lang]), f"{day} {SLOT[slot][lang]}")
+        if "prepaid" in s.allowed and not fixed: keys["3"] = key("prepaid")
+    if "rto" in s.allowed and not fixed: keys["4"] = key("rto")
+    return text, keys | {"5": key("human"), "9": key("stop")}
+
+
+def script(s: State, ndr: dict, now: datetime) -> dict:
+    """The screen is in the customer's own language. The voice speaks Hindi for Hinglish, because it cannot read
+    Hindi in Latin letters, and never an address: a browser's voice may send its text to another company."""
+    text, keys = _question(s, ndr, now, s.language)
+    lang = "hi" if s.language == "hinglish" else s.language
+    spoken, spoken_keys = _question(s, ndr, now, lang)
+    if s.stage == "confirm" and s.proposal == "address_update": spoken = WORDS["check_address"][lang]
+    spoken = [spoken, *(WORDS["press"][lang].format(label=label, key=k) for k, (label, _) in spoken_keys.items())]
+    return {"text": text, "keys": {k: label for k, (label, _) in keys.items()}, "speak": [aloud(x, lang) for x in spoken], "voice": lang}
+
+
+def message(s: State, ndr: dict, now: datetime, key: str) -> str | None:
+    return _question(s, ndr, now, s.language)[1].get(key, (None, None))[1]

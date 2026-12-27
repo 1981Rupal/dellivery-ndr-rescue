@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import config
-from .agent import TmsError
+from .agent import State, TmsError
 from .service import RESCUED, TESTS, Service, Unsure
 from .store import Store, brands as B, conversations as C, events as E
 
@@ -76,6 +76,10 @@ def ops(request: Request, cred: HTTPBasicCredentials | None = Depends(HTTPBasic(
 
 
 class Text(BaseModel): text: str = Field(min_length=1, max_length=2000)
+class Call(BaseModel):                       # a new status, or a key and the question it answers
+    status: Literal["answered", "declined", "missed", "ended"] = "ended"
+    key: str | None = Field(None, pattern=r"^\d$")
+    step: int = 0
 class OpsText(Text): sure: bool = False      # a second click, when the text sounds like a promise
 class EvalStart(BaseModel): awb: str; tms_api_key: str = Field(pattern=r"^[!-~]+$")      # a key that fits in a header
 class Login(BaseModel): password: str = Field(max_length=200)
@@ -131,11 +135,17 @@ async def chat_read(cid: str, after: int = 0, s: Service = Depends(svc)):
     waiting = conv["stage"] == "confirm" and conv["mode"] == "bot"
     rows = [{"id": e["id"], "at": e["at"], "from": "me" if e["kind"] == "customer" else "them", "text": e["data"]["text"]}
             for e in s.store.timeline(cid, after) if e["kind"] in ("customer", "agent", "ops")]
-    return {"brand": conv["brand"], "messages": rows, "quick": QUICK[conv["language"]] if waiting else []}
+    return {"brand": conv["brand"], "language": conv["language"], "messages": rows, "quick": QUICK[conv["language"]] if waiting else [], "call": s.call_view(conv)}
 
 @app.post("/api/chat/{cid}")
 async def chat_send(cid: str, b: Text, s: Service = Depends(svc)):
     found(s, cid); await s.receive(cid, b.text); return {"ok": True}
+
+@app.post("/api/chat/{cid}/call")
+async def chat_call(cid: str, b: Call, s: Service = Depends(svc)):
+    found(s, cid)
+    await (s.press(cid, b.key, b.step) if b.key else s.call_status(cid, b.status))
+    return s.call_view(found(s, cid)) or {"status": "ended"}
 
 
 # ---- TMS webhook: only a hint, so the event is re-read from the TMS ----
@@ -227,7 +237,7 @@ async def sandbox(b: Sandbox, s: Service = Depends(svc)):
 @app.get("/api/ops/conversations/{cid}", dependencies=[Depends(ops)])
 async def detail(cid: str, s: Service = Depends(svc)):
     c = found(s, cid); c.pop("tms_api_key"); state = c.pop("state")
-    return c | {"reminded": state["reminded"]} | {"events": s.store.timeline(cid)}
+    return c | {"reminded": state["reminded"], "call_blocked": s.call_blocked(c, State(**state))} | {"events": s.store.timeline(cid)}
 
 @app.post("/api/ops/conversations/{cid}/takeover", dependencies=[Depends(ops)])
 async def takeover(cid: str, b: Takeover, s: Service = Depends(svc)): found(s, cid); await s.takeover(cid, b.human); return {"ok": True}
@@ -236,6 +246,13 @@ async def takeover(cid: str, b: Takeover, s: Service = Depends(svc)): found(s, c
 async def remind(cid: str, s: Service = Depends(svc)):
     found(s, cid)
     try: await s.remind_now(cid)
+    except PermissionError as e: raise HTTPException(409, str(e))
+    return {"ok": True}
+
+@app.post("/api/ops/conversations/{cid}/call", dependencies=[Depends(ops)])
+async def call(cid: str, s: Service = Depends(svc)):
+    found(s, cid)
+    try: await s.call_now(cid)
     except PermissionError as e: raise HTTPException(409, str(e))
     return {"ok": True}
 

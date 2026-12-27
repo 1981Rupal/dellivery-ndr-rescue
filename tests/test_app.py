@@ -598,8 +598,9 @@ def test_a_reply_after_the_reminder_reopens_the_chat(monkeypatch, before, late, 
 def test_a_reply_after_the_desk_resolved_it_goes_to_the_desk(monkeypatch):
     async def go():
         rig = Rig([ndr()]); cid = await rig.demo()
-        monkeypatch.setattr(config, "REMINDER_MINUTES", -1)
-        for _ in range(2): await rig.svc.remind_due()
+        monkeypatch.setattr(config, "REMINDER_MINUTES", -1); monkeypatch.setattr("app.voice.RING_SECONDS", -1)
+        for _ in range(3): await rig.svc.remind_due()          # reminder, call, desk
+        assert rig.svc.store.get(cid)["outcome"] == "no_reply"
         await rig.svc.ops_action(cid, "resolve", {})
         await rig.svc.receive(cid, f"{bookable()} evening"); await rig.svc.receive(cid, "yes")
         assert not rig.tms.applied and rig.svc.store.get(cid)["needs_ops"]

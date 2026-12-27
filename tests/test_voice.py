@@ -1,0 +1,144 @@
+"""The voice call: keys act as typed messages, one call per silent customer, and no key can book by accident."""
+import asyncio
+from datetime import datetime
+
+import pytest
+
+from tests.test_app import A, Rig, ndr          # first: it sets the test environment
+from app import agent, config, voice
+
+LANGUAGES = ["en", "hinglish", "hi", "ta"]
+
+
+class Phone:
+    """The customer's page: what it shows, and the keys pressed on it."""
+    def __init__(self, rig, cid): self.rig, self.url = rig, f"/api/chat/{cid}"
+    async def view(self): return (await self.rig.web.get(self.url)).json()["call"]
+    async def send(self, **body): r = await self.rig.web.post(self.url + "/call", json=body); assert r.status_code == 200, r.text; return r.json()
+    async def answer(self): return await self.send(status="answered")
+    async def press(self, key, step=None): return await self.send(key=key, step=(await self.view())["step"] if step is None else step)
+
+
+async def ringing(lang="en", **kw):
+    rig = Rig([ndr(preferred_language=lang, **kw)]); cid = await rig.demo(preferred_language=lang, **kw)
+    assert (await rig.web.post(f"/api/ops/conversations/{cid}/call", json={}, auth=A)).status_code == 200
+    return rig, cid, Phone(rig, cid)
+
+
+@pytest.mark.parametrize("lang", LANGUAGES)
+@pytest.mark.parametrize("key, wrote", [("1", "reattempt"), ("2", "reattempt"), ("3", "prepaid"), ("4", "rto")])
+def test_every_choice_is_read_back_and_saved_once(lang, key, wrote):
+    async def go():
+        rig, cid, phone = await ringing(lang)
+        assert (await phone.view())["status"] == "ringing"
+        first = await phone.answer()
+        assert first["voice"] == ("hi" if lang == "hinglish" else lang) and set(first["keys"]) == set("123459")
+        asked = await phone.press(key)
+        assert not rig.tms.applied and set(asked["keys"]) == set("129")          # read back, nothing saved yet
+        done = await phone.press("1")
+        assert [a[1] for a in rig.tms.applied] == [{"prepaid": "payment-mode"}.get(wrote, wrote)]
+        conv = rig.svc.store.get(cid)
+        assert conv["outcome"] == wrote and conv["language"] == lang and not conv["needs_ops"]
+        assert bool(done["keys"]) == (wrote == "prepaid")                         # a prepaid order still needs a slot
+        if wrote == "reattempt": assert conv["state"]["draft"]["slot"] == {"1": "morning", "2": "evening"}[key]
+    asyncio.run(go())
+
+@pytest.mark.parametrize("lang", LANGUAGES)
+def test_person_stop_and_change(lang):
+    async def go():
+        rig, cid, phone = await ringing(lang); await phone.answer(); end = await phone.press("5")
+        assert rig.svc.store.get(cid)["needs_ops"] and not end["keys"]
+        rig, cid, phone = await ringing(lang); await phone.answer(); await phone.press("9")
+        assert rig.svc.store.get(cid)["outcome"] == "opt_out" and [a[1] for a in rig.tms.applied] == ["opt-out"]
+        assert (await rig.web.post(f"/api/ops/conversations/{cid}/call", json={}, auth=A)).status_code == 409
+        rig, cid, phone = await ringing(lang); first = await phone.answer(); await phone.press("1"); again = await phone.press("2")
+        assert not rig.tms.applied and again["keys"]["1"] != first["keys"]["1"]    # another day is offered
+    asyncio.run(go())
+
+def test_a_double_tap_books_nothing():
+    async def go():
+        rig, cid, phone = await ringing(); step = (await phone.answer())["step"]
+        await asyncio.gather(*(phone.press("1", step) for _ in range(4)))
+        assert not rig.tms.applied and rig.svc.store.get(cid)["stage"] == "confirm"
+        step = (await phone.view())["step"]
+        await asyncio.gather(*(phone.press("1", step) for _ in range(4)))
+        assert len(rig.tms.applied) == 1
+        await phone.press("7", (await phone.view())["step"])                       # a key that does not exist
+        assert len(rig.tms.applied) == 1
+    asyncio.run(go())
+
+def test_a_lost_tms_reply_still_means_one_booking():
+    async def go():
+        rig = Rig([ndr()], lose_rate=1); cid = await rig.demo(); phone = Phone(rig, cid)
+        await rig.svc.call_now(cid); await phone.answer(); await phone.press("2"); await phone.press("1")
+        for _ in range(3): await rig.svc.retry_pending()
+        assert len(rig.tms.applied) == 1
+    asyncio.run(go())
+
+def silence(monkeypatch, hour=12):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None): return datetime.now(tz).replace(hour=hour)
+    monkeypatch.setattr("app.service.datetime", Clock)
+    monkeypatch.setattr(config, "REMINDER_MINUTES", -1); monkeypatch.setattr(voice, "RING_SECONDS", -1)
+
+def kinds(rig, cid): return [e["data"]["status"] if e["kind"] == "call" else e["kind"] for e in rig.svc.store.timeline(cid) if e["kind"] in ("agent", "call", "outcome")]
+
+@pytest.mark.parametrize("channel, hour, want", [
+    ("pilot", 12, ["agent", "agent", "ringing", "missed", "outcome"]), ("demo", 23, ["agent", "agent", "ringing", "missed", "outcome"]),
+    ("pilot", 23, ["agent", "agent"]), ("eval", 12, ["agent", "agent", "outcome"])])
+def test_silence_brings_one_reminder_one_call_then_ops(monkeypatch, channel, hour, want):
+    async def go():
+        rig = Rig([ndr()]); cid, _ = await rig.svc.start(ndr(), "k", channel); silence(monkeypatch, hour)
+        for _ in range(6): await rig.svc.remind_due()
+        assert kinds(rig, cid) == want
+    asyncio.run(go())
+
+def test_who_is_not_called():
+    async def go():
+        rig = Rig([ndr(i) for i in range(3)])
+        call = lambda cid: rig.web.post(f"/api/ops/conversations/{cid}/call", json={}, auth=A)
+        cid, _ = await rig.start(); assert (await call(cid)).status_code == 409    # a test-hook chat
+        cid = await rig.demo(1); assert (await rig.web.post(f"/api/ops/conversations/{cid}/call", json={})).status_code == 401
+        assert (await call(cid)).status_code == 200 and (await call(cid)).status_code == 409     # already ringing
+        phone = Phone(rig, cid); await phone.send(status="declined"); assert await phone.view() is None
+        assert (await call(cid)).status_code == 200; await rig.svc.takeover(cid, True)
+        assert await phone.view() is None and (await call(cid)).status_code == 409                # ops are writing
+        await phone.press("1", 0); assert not rig.tms.applied
+        await rig.svc.takeover(cid, False); await phone.send(status="missed"); assert (await call(cid)).status_code == 200
+        await phone.send(status="missed"); assert (await call(cid)).status_code == 409            # three calls are enough
+    asyncio.run(go())
+
+def test_a_call_after_no_reply_reopens_the_chat(monkeypatch):
+    async def go():
+        rig = Rig([ndr()]); cid = await rig.demo()
+        with monkeypatch.context() as m:
+            silence(m)
+            for _ in range(5): await rig.svc.remind_due()
+        assert rig.svc.store.get(cid)["outcome"] == "no_reply"
+        await rig.svc.call_now(cid); phone = Phone(rig, cid); await phone.answer(); await phone.press("1"); await phone.press("1")
+        conv = rig.svc.store.get(cid)
+        assert conv["outcome"] == "reattempt" and not conv["needs_ops"]
+        await phone.send(status="ended"); assert await phone.view() is None
+    asyncio.run(go())
+
+@pytest.mark.parametrize("lang", LANGUAGES)
+def test_an_address_is_never_spoken_or_guessed(lang):
+    async def go():
+        rig, cid, phone = await ringing(lang, reason="ADDRESS_ISSUE"); first = await phone.answer()
+        assert set(first["keys"]) == set("459")                                    # an address cannot be keyed in
+        await rig.svc.receive(cid, "Flat 12, Rose Villa, near City Mall, 411021")
+        asked = await phone.view()
+        assert "Rose Villa" in asked["text"] and "Rose" not in " ".join(asked["speak"])
+        after = await phone.press("1")
+        assert len(rig.tms.applied) == 1 and {"1", "2"} <= set(after["keys"])      # now a slot is needed
+    asyncio.run(go())
+
+@pytest.mark.parametrize("lang", LANGUAGES)
+def test_a_brand_decides_which_keys_exist(lang):
+    s, _ = agent.open_conversation(ndr(preferred_language=lang), {"allowed_actions": ["reattempt"]})
+    assert set(voice.script(s, ndr(), datetime.now(agent.IST))["keys"]) == set("1259")
+
+def test_dates_are_spoken_in_full():
+    assert voice.aloud("deliver on Tue 29 Dec, evening", "en") == "deliver on Tuesday 29 December, evening"
+    assert voice.aloud("डिलीवरी Tue 29 Dec", "hi") == "डिलीवरी मंगलवार 29 दिसंबर"

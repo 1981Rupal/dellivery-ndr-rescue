@@ -27,9 +27,9 @@ The 2,000 sample events: not reachable 38%, address issue 23%, future delivery 1
 "Rescued" in the console means the TMS accepted a fix. It is a leading indicator: the parcel still has to be delivered.
 
 ## Scope
-**In:** polling and webhook intake, chat in English, Hinglish, Hindi and Tamil, new slot, address fix with pincode check, prepaid switch, RTO confirmation, one reminder, STOP, ops console with takeover, per-brand settings.
+**In:** polling and webhook intake, chat in English, Hinglish, Hindi and Tamil, new slot, address fix with pincode check, prepaid switch, RTO confirmation, one reminder, one call on the chat page, STOP, ops console with takeover, per-brand settings.
 
-**Out, and why:** real WhatsApp Business (approval takes longer than the pilot build); voice calls; courier app changes; refunds and discounts (brands' decision); changing a slot already booked (a person decides, because couriers are penalised).
+**Out, and why:** real WhatsApp Business (approval takes longer than the pilot build); calls over a phone line (needs a provider account); courier app changes; refunds and discounts (brands' decision); changing a slot already booked (a person decides, because couriers are penalised).
 
 ## Conflicts and assumptions to confirm
 1. **18% vs 31%.** 18% of COD orders fail first time, but RTO on pilot brands is 31%. These need the same denominator before we report anything.

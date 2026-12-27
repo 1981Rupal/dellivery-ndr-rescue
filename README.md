@@ -19,6 +19,7 @@ Worth trying next: a five-digit pincode, `give me 10% off`, `mera order kab aaye
 | To see | Do this | Look here |
 |---|---|---|
 | One delivery get fixed | **New test shipment**, then reply as the customer and say "yes" | **Shipment** tab, and the timeline in the chat |
+| The voice call | **New test shipment**, then **Call the customer**, and answer | **Customer's phone**, with sound on. [Steps](#try-the-voice-call) |
 | Your own failed delivery | Call the [test hooks](#your-own-shipments) with its AWB and your TMS key | **Inbox**, with the source set to **Test runs** |
 | Your own chats scored | **Quality**, then **Test your own file** | The same page. It names your file and the time it ran |
 | A brand's rules change | **Brands**, change a setting and save | The next message in a pilot chat or a **New test shipment** for that brand. Test-hook chats always use the shipped settings |
@@ -44,7 +45,7 @@ The live console is a shared demo on sandbox data. The pilot customers' replies 
 |---|---|
 | M1 Discovery note | ✅ [docs/discovery.md](docs/discovery.md) |
 | M2 TMS integration | ✅ Retries with backoff, shared rate limit, pagination, idempotent writes |
-| M3 Conversation agent | ✅ Five reasons, four languages, read-back, one reminder |
+| M3 Conversation agent | ✅ Five reasons, four languages, read-back, one reminder, then one call |
 | M4 Write-back and timeline | ✅ Every message, decision and TMS result, in order |
 | M5 Ops console | ✅ Filters, takeover, ops actions, headline numbers |
 | M6 Safety | ✅ PII masking, no promises, STOP |
@@ -52,9 +53,11 @@ The live console is a shared demo on sandbox data. The pilot customers' replies 
 | G2 Settings per brand | ✅ **Brands** page: allowed actions, languages, tone, support contact |
 | Bonus: pincode serviceability | ✅ |
 | Bonus: Hindi and Tamil script | ✅ |
-| Bonus: outbound voice call | ❌ Not built |
+| Bonus: outbound voice call | ✅ Rings the customer's chat page if they ignore the reminder. It speaks, takes key presses and books. [How to try it](#try-the-voice-call). It does not dial a phone number |
 
 **Known limits**
+- The call rings on the customer's chat page while it is open. Dialling a real number needs a phone provider account.
+- The voice comes from the customer's browser. If the device has no Hindi or Tamil voice, the page says so and shows the same words and keys to read.
 - The chat is a WhatsApp-style web page, not WhatsApp itself.
 - The AI fallback is built and tested with a stand-in, but has not run with a real key. Without a key, the agent asks again and then hands over.
 - New shipments arrive by polling every 15 minutes, and contact stops at the `MAX_CONTACTS` cap. The webhook receiver is built but not registered with the TMS.
@@ -62,6 +65,14 @@ The live console is a shared demo on sandbox data. The pilot customers' replies 
 - The console has one shared password and no limit on sign-in attempts. That suits a public sandbox demo, not a real rollout.
 - Cost per rescue shows as not measured until a fee per message is set in `MESSAGE_INR`, or AI is switched on.
 - "Rescued" means the TMS accepted a fix. The parcel still has to be delivered.
+
+### Try the voice call
+1. In the console, click **New test shipment** and open its chat.
+2. Click **Call the customer**. The phone rings under **Customer's phone**. Turn your sound on.
+3. Answer, press a key for a slot, listen to the read-back, then press 1 to confirm.
+4. The booking, and every key pressed, appears in the timeline.
+
+Without step 2, the agent calls by itself when a customer ignores the reminder: once, and only between 9 am and 9 pm for pilot customers.
 
 ## Test it with your own data
 ### Your own shipments
@@ -117,7 +128,7 @@ Every setting is explained in [.env.example](.env.example).
 ### Tests
 | Command | What it checks |
 |---|---|
-| `python -m pytest` | 257 tests: conversations, and end to end against a fake TMS that fails and loses replies |
+| `python -m pytest` | 294 tests: conversations, and end to end against a fake TMS that fails and loses replies |
 | `python -m evals.run` | The 300 sample conversations and four safety rules |
 | `python scripts/smoke.py [app url]` | 8 customers through a running app, with each result checked in the real TMS sandbox |
 

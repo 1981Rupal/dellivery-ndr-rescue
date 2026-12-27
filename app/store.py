@@ -80,6 +80,9 @@ class Store:
     def timeline(self, cid: str, after: int = 0):
         return self.run(sa.select(events).where(events.c.conversation_id == cid, events.c.id > after).order_by(events.c.id))
 
+    def last_event(self, cid: str) -> int:
+        return self.one(sa.select(sa.func.max(events.c.id).label("n")).where(events.c.conversation_id == cid))["n"]
+
     # ---- coordination between copies of the app ----
     @asynccontextmanager
     async def lock(self, name: str, lease: float = 270, wait: float = 100):

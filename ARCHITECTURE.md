@@ -42,11 +42,12 @@ flowchart LR
 | File | Its one job |
 |---|---|
 | [app/main.py](app/main.py) | Routes, sign-in, test hooks |
-| [app/service.py](app/service.py) | Joins the agent, TMS and database. Write-backs, takeover, reminders, polling, metrics |
+| [app/service.py](app/service.py) | Joins the agent, TMS and database. Write-backs, takeover, reminders, calls, polling, metrics |
 | [app/agent.py](app/agent.py) | Decides the next step. Knows nothing about HTTP or the database |
 | [app/nlu.py](app/nlu.py) | Finds the intent, address, yes or no, in four languages |
 | [app/when.py](app/when.py) | Finds the day and slot, and any time the customer has ruled out |
 | [app/replies.py](app/replies.py) | Every sentence a customer can receive |
+| [app/voice.py](app/voice.py) | What a call says and what each key means |
 | [app/llm.py](app/llm.py), [app/privacy.py](app/privacy.py) | Optional AI fallback, and the masking in front of it |
 | [app/tms/](app/tms) | The only code that calls the TMS |
 | [app/store.py](app/store.py) | Tables, locks |
@@ -72,6 +73,30 @@ stateDiagram-v2
   closed --> open: a late answer after no reply, unless ops resolved it
 ```
 The slot is checked again at the moment of the "yes", because it may have closed since the read-back. Moving a slot that is already booked goes to ops, because the TMS would add a second booking.
+
+## The voice call
+Silence brings one reminder, then one call, then the ops desk. Ops can also start a call.
+
+```mermaid
+sequenceDiagram
+  participant C as Customer's page
+  participant A as App
+  participant E as The chat agent
+  A->>C: Rings
+  C->>A: Answer
+  A->>C: "For Monday 28 December, morning, press 1"
+  C->>A: Key 1
+  A->>E: "Mon 28 Dec morning", like a typed message
+  E->>C: Reads the slot back, "to confirm, press 1"
+  C->>A: Key 1
+  A->>E: "yes"
+  E->>C: Booked, after the TMS accepts
+```
+- **A key is a chat message.** The call has no booking code of its own, so the read-back, the "yes", STOP and the guards below all apply.
+- **A double tap cannot confirm.** Each key carries the number of the question it answers. A key for an earlier question is ignored.
+- **Limits:** one automatic call, three in all, and pilot customers are called only from 9 am to 9 pm. Test-hook chats are never called.
+- **The voice is the browser's own.** Some browsers make it online, so an address is shown on the screen and never spoken.
+- **Moving to a phone line** keeps the script and the keys. A provider such as Exotel or Twilio would speak `voice.script()` and send each key to `Service.press()`.
 
 ## Never booking twice
 The TMS fails at random, sometimes after it has already saved the change. Testing showed three things:
@@ -199,12 +224,14 @@ erDiagram
 | Reading the shipment before booking | Safe even if our database is lost | One more TMS request |
 | Locks and limits in Postgres, not Redis | One less service to run | Slower, but fine at 30 requests a minute |
 | Vercel functions, not a server | Nothing to maintain | Reminders and polling run every 15 minutes |
+| Keys on a call, not speech recognition | No misheard bookings in four languages | The caller cannot talk freely |
 | Plain JavaScript that polls | No build step | Updates take a few seconds |
 
 ## Before a real rollout
 1. **Connect WhatsApp Business.** The agent takes text in and gives text out, so only the channel changes.
-2. **Register the TMS webhook,** so customers are contacted in minutes. Polling stays, to catch missed events.
-3. **Run the AI fallback on real, unscripted messages** and measure it before relying on it.
-4. **Give each ops user a login,** and limit sign-in attempts. Today they share one password.
-5. **Encrypt stored TMS keys, and delete personal data** after an agreed period.
-6. **Keep a hold-out group,** to prove that returns fall because of the agent.
+2. **Connect a phone provider** for calls, using a number approved for service calls in India.
+3. **Register the TMS webhook,** so customers are contacted in minutes. Polling stays, to catch missed events.
+4. **Run the AI fallback on real, unscripted messages** and measure it before relying on it.
+5. **Give each ops user a login,** and limit sign-in attempts. Today they share one password.
+6. **Encrypt stored TMS keys, and delete personal data** after an agreed period.
+7. **Keep a hold-out group,** to prove that returns fall because of the agent.

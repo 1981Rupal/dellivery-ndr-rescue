@@ -86,11 +86,12 @@ const NOTES = {
   tms_blocked: (d) => `${ACTION[d.action]} blocked: ${d.why}`,
   outcome: (d) => OUTCOME[d.outcome] || d.outcome,
   takeover: () => "Ops took over", release: () => "Handed back to the agent", ops_resolved: () => "Closed by ops",
+  call: (d) => ({ ringing: `${d.by === "ops" ? "Ops asked the agent to call" : "No reply to the reminder, so the agent called"} the customer`, answered: "Customer answered the call", missed: "Call not answered", declined: "Customer declined the call", ended: "Call ended" })[d.status],
   llm: () => "Read by the AI model, personal details masked", skipped: (d) => `Not contacted: ${d.why}`,
 };
 function line(e) {
   if (["customer", "agent", "ops"].includes(e.kind)) {
-    const who = { customer: "Customer", agent: e.data.reminder ? "Agent, reminder" : "Agent", ops: e.data.promise ? "Ops desk, sent after a promise warning" : "Ops desk" }[e.kind];
+    const who = { customer: e.data.key ? `Customer, pressed ${e.data.key} on the call` : "Customer", agent: e.data.reminder ? "Agent, reminder" : "Agent", ops: e.data.promise ? "Ops desk, sent after a promise warning" : "Ops desk" }[e.kind];
     return el("div", { className: "msg " + e.kind }, e.data.text, el("small", { textContent: `${who}, ${clock(e.at)}` }));
   }
   const cls = e.kind === "tms_ok" ? " ok" : /failed|blocked|dropped/.test(e.kind) ? " bad" : "";
@@ -100,20 +101,21 @@ function line(e) {
 async function drawTalk() {
   if (!current) return $("talk").replaceChildren(el("p", { className: "empty", textContent: "Pick a conversation to see what happened and step in if needed." }));
   const id = current, c = await api("conversations/" + id);
-  const state = [id, c.mode, c.needs_ops, c.stage, c.events.length].join();
+  const state = [id, c.mode, c.needs_ops, c.stage, c.events.length, !c.call_blocked].join();
   if (id !== current || state === drawn) return;   // nothing new: keep scroll position and typed text
   const typed = $("say")?.value || "", newChat = !drawn.startsWith(id);
   drawn = state; shown = c;
   const human = c.mode === "human", optedOut = c.outcome === "opt_out";
   const log = el("div", { className: "log" }, ...c.events.map(line));
-  const reply = el("form", { className: "reply" });
+  const reply = el(human && !optedOut ? "form" : "div", { className: "reply" });     // a form would reload the page on a click
   if (optedOut) reply.append(el("p", { textContent: "This customer opted out, so nobody can message them." }));
   else if (human) {
     reply.append(el("input", { className: "field", id: "say", value: typed, required: true, maxLength: 2000, placeholder: "Write to the customer", "aria-label": "Write to the customer", autocomplete: "off" }), el("button", { className: "btn main", textContent: "Send" }));
     if (c.channel === "eval") reply.append(el("p", { textContent: "This chat came through the test hooks, so the agent keeps answering too." }));
     reply.onsubmit = async (e) => { e.preventDefault(); const text = $("say").value; $("say").value = ""; if (!(await act("messages", { text }))) $("say").value = text; };
   } else reply.append(el("p", { textContent: c.needs_ops ? "The agent has stopped here. Take over to write to the customer." : c.stage === "closed" ? "The agent has finished. Take over to write to the customer." : c.replied ? "The agent is replying. Take over to write to the customer yourself." : "Waiting for the customer. Take over to write to them yourself." }),
-    c.stage === "closed" || c.needs_ops ? "" : el("button", { className: "btn", disabled: c.reminded, textContent: c.reminded ? "Reminder sent" : "Send the one reminder", onclick: () => act("remind", {}) }));
+    c.stage === "closed" || c.needs_ops ? "" : el("button", { className: "btn", disabled: c.reminded, textContent: c.reminded ? "Reminder sent" : "Send the one reminder", onclick: () => act("remind", {}) }),
+    c.stage === "closed" && c.call_blocked ? "" : el("button", { className: "btn", disabled: !!c.call_blocked, textContent: "Call the customer", title: c.call_blocked || "Rings under Customer's phone", onclick: () => { sideTab = "phone"; drawSide(); act("call", {}); } }));
   $("talk").replaceChildren(
     el("div", { className: "head" },
       el("div", {}, el("button", { className: "btn back", textContent: "Back", onclick: () => $("inbox").classList.remove("reading") }),
@@ -150,7 +152,7 @@ function drawSide() {
   const c = shown;
   const tab = (key, text) => el("button", { textContent: text, "aria-pressed": sideTab === key, onclick: () => { sideTab = key; drawSide(); } });
   const tabs = el("div", { className: "tabs" }, tab("facts", "Shipment"), tab("phone", "Customer's phone"));
-  if (sideTab === "phone") return $("side").replaceChildren(tabs, el("iframe", { className: "phone", src: "/c/" + c.id, title: "What the customer sees" }));
+  if (sideTab === "phone") return $("side").replaceChildren(tabs, el("iframe", { className: "phone", src: "/c/" + c.id, allow: "autoplay", title: "What the customer sees" }));
   const now = shipmentNow(c), was = now.changed;
   const fact = (k, v, change) => el("div", { className: change ? "changed" : "" }, el("dt", { textContent: k }), el("dd", { textContent: v }), typeof change === "string" ? el("small", { textContent: "Was: " + change }) : null);
   const facts = el("div", { className: "facts" }, el("dl", {},

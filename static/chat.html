@@ -23,6 +23,20 @@
   form { display: flex; gap: 8px; padding: 8px 10px 12px; }
   form input { flex: 1; min-width: 0; border: 0; border-radius: 22px; padding: 10px 16px; background: #fff; }
   form button { width: 44px; height: 44px; border: 0; border-radius: 50%; background: #0c5a4c; color: #fff; display: grid; place-items: center; flex: none; }
+  #call { position: fixed; inset: 0; max-width: 620px; margin: auto; background: #0b2f29; color: #fff; display: flex; flex-direction: column; gap: 14px; padding: 28px 20px 20px; overflow-y: auto; }
+  .who { text-align: center; } .who h2 { font-size: 22px; line-height: 1.3; } .who p { color: #cfe5df; }
+  .face { width: 64px; height: 64px; margin: 0 auto 8px; border-radius: 50%; background: var(--gold); color: var(--ink); display: grid; place-items: center; font-weight: 700; font-size: 30px; }
+  .said { font-size: 18px; } .mute { font-size: 14px; color: #ffd98a; }
+  .keys { display: grid; gap: 8px; }
+  .keys button { display: flex; gap: 12px; align-items: center; text-align: left; border: 0; border-radius: 12px; padding: 9px 12px; background: #ffffff1c; color: #fff; }
+  .keys button:hover { background: #ffffff30; }
+  .keys b { width: 32px; height: 32px; border-radius: 50%; background: #ffffff2b; display: grid; place-items: center; flex: none; }
+  .rounds { margin-top: auto; display: flex; justify-content: space-around; padding-top: 10px; }
+  .round { border: 0; background: none; color: #fff; display: grid; gap: 6px; justify-items: center; font-size: 15px; }
+  .round i { width: 60px; height: 60px; border-radius: 50%; display: grid; place-items: center; }
+  .round.yes i { background: #12905c; } .round.no i { background: #c23a2c; } .round.no svg { transform: rotate(135deg); }
+  .ringing i { animation: pulse 1.2s infinite; } @keyframes pulse { from { box-shadow: 0 0 0 0 #12905cb0; } to { box-shadow: 0 0 0 22px #12905c00; } }
+  #call :focus-visible { outline-color: #fff; }
   #error { color: var(--bad); font-size: 14px; padding: 0 16px; }
 </style>
 <header><div class="avatar" id="avatar" aria-hidden="true">D</div><div><b id="brand">Dellivery</b><span>Delivery help by Dellivery</span></div></header>
@@ -30,10 +44,13 @@
 <div id="quick"></div><div id="error" role="alert"></div>
 <form id="form"><input id="text" aria-label="Message" placeholder="Message" autocomplete="off" maxlength="2000" required>
   <button aria-label="Send"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 20.5v-6.8L12 12l-9-1.7V3.5L22 12z"/></svg></button></form>
+<div id="call" role="dialog" aria-label="Phone call" hidden></div>
+<script src="/static/call.js"></script>
 <script>
   const api = "/api/chat/" + location.pathname.split("/").pop();
   const $ = (id) => document.getElementById(id);
-  let lastId = 0, lastDay = "", loading = false, sending = false;
+  let lastId = 0, lastDay = "", loading = false, sending = false, language = "en";
+  const showCall = phoneCall({ url: api + "/call", language: () => language, brand: () => $("brand").textContent, onChange: () => load() });
 
   function add(cls, text) {
     const e = document.createElement("div");
@@ -50,7 +67,7 @@
       const r = await fetch(api + "?after=" + lastId);
       if (!r.ok) throw 0;
       const d = await r.json();
-      $("brand").textContent = d.brand;
+      $("brand").textContent = d.brand; language = d.language;
       $("avatar").textContent = d.brand[0].toUpperCase();
       if (d.messages.length) document.querySelector(".typing")?.remove();
       for (const m of d.messages) {
@@ -68,6 +85,7 @@
         b.onclick = () => send(t);
         return b;
       }));
+      showCall(d.call);
       if (d.messages.length || sending) $("log").scrollTop = 1e9;
     } catch {}
     loading = false;
