@@ -300,7 +300,7 @@ def test_hook_responses_have_exactly_the_agreed_shape():
 def test_customer_is_told_when_ops_books_and_only_once():
     async def go():
         rig = Rig([ndr()])
-        cid, _ = await rig.start()
+        cid = await rig.demo()
         p, day = f"/api/ops/conversations/{cid}", agent.valid_days(datetime.now(agent.IST))[-1]
         await rig.web.post(p + "/takeover", json={"human": True}, auth=A)
         for _ in range(2):
@@ -313,11 +313,11 @@ def test_customer_is_told_when_ops_books_and_only_once():
 def test_no_message_when_the_tms_refuses_or_the_customer_opted_out():
     async def go():
         rig = Rig([ndr()], error_rate=1)
-        cid, _ = await rig.svc.start(ndr(), "k", "eval")
+        cid = await rig.demo()
         p = f"/api/ops/conversations/{cid}/action"
         assert (await rig.web.post(p, json={"action": "prepaid"}, auth=A)).status_code == 502
         assert len((await rig.web.get(f"/api/chat/{cid}")).json()["messages"]) == 1
-        rig = Rig([ndr()]); cid, _ = await rig.start(); await rig.say(cid, "STOP")
+        rig = Rig([ndr()]); cid = await rig.demo(); await rig.say(cid, "STOP")
         assert (await rig.web.post(f"/api/ops/conversations/{cid}/action", json={"action": "rto"}, auth=A)).status_code == 200
         assert len((await rig.web.get(f"/api/chat/{cid}")).json()["messages"]) == 3   # opening, STOP, opted out
     asyncio.run(go())
@@ -378,7 +378,7 @@ def test_when_will_i_get_it(lang):
 
 def test_when_works_after_an_ops_booking_and_before_any_answer():
     async def go():
-        rig = Rig([ndr()]); cid, _ = await rig.start()
+        rig = Rig([ndr()]); cid = await rig.demo()
         assert "not booked yet" in (await rig.say(cid, "where is my order"))[0]
         day = agent.valid_days(datetime.now(agent.IST))[-1]
         await rig.web.post(f"/api/ops/conversations/{cid}/action", json={"action": "reattempt", "date": day.isoformat(), "slot": "morning"}, auth=A)
@@ -539,3 +539,41 @@ def test_waiting_for_the_shared_limit_is_bounded():
     asyncio.run(go(1)); assert len(calls) == 1 and 58 < slept[0] < 60            # a used-up minute is worth waiting for
     with pytest.raises(agent.TmsError) as e: asyncio.run(go(1, window=120))
     assert e.value.status is None and len(calls) == 1 and len(slept) == 1        # too long: nothing sent, retried later
+
+def test_a_429_from_the_tms_is_waited_out_not_a_failure():
+    """The same key may be used outside this app, so the TMS can say "wait 40 s" when our own count is low."""
+    from app.tms.transport import RateLimiter, Transport
+    clock, calls = [100.0], []
+    async def sleep(s): clock[0] += s
+    def tms(r):
+        calls.append(clock[0])
+        return httpx.Response(200) if clock[0] >= 140 else httpx.Response(429, headers={"Retry-After": "40"})
+    async def go(handler):
+        limiter = RateLimiter(Store("sqlite://"), "t", 30, 60, lambda: clock[0], sleep)
+        return await Transport(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://t"), limiter, sleep=sleep, clock=lambda: clock[0]).request("GET", "/x")
+    assert asyncio.run(go(tms)).status_code == 200 and len(calls) == 2
+    start = clock[0]
+    with pytest.raises(agent.TmsError): asyncio.run(go(lambda r: httpx.Response(429, headers={"Retry-After": "40"})))
+    assert clock[0] - start <= 90                                    # and never waits for ever
+
+@pytest.mark.parametrize("lost", [False, True])
+def test_booking_the_same_slot_again_after_a_return_is_refused(lost):
+    """The TMS would replay its old "booked" answer, so our console must not believe it."""
+    async def go():
+        rig = Rig([ndr()], lose_rate=1 if lost else 0); cid = await rig.demo()
+        day = agent.valid_days(datetime.now(agent.IST))[-1]; book = {"date": day.isoformat(), "slot": "evening"}
+        for action, payload in (("reattempt", book), ("rto", {})):
+            try: await rig.svc.ops_action(cid, action, payload)
+            except agent.TmsError: pass
+        assert rig.tms.ships["A0"]["status"] == "RTO_CONFIRMED"
+        with pytest.raises(agent.TmsError, match="going back"): await rig.svc.ops_action(cid, "reattempt", book)
+        assert rig.svc.store.get(cid)["outcome"] != "reattempt"
+    asyncio.run(go())
+
+def test_the_desk_cannot_change_a_test_hook_chat():
+    async def go():
+        rig = Rig([ndr()]); cid, _ = await rig.start()
+        assert (await rig.web.post(f"/api/ops/conversations/{cid}/action", json={"action": "resolve"}, auth=A)).status_code == 422
+        await rig.say(cid, f"{bookable()} evening"); await rig.say(cid, "yes")
+        assert len(rig.tms.applied) == 1
+    asyncio.run(go())

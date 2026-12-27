@@ -82,9 +82,9 @@ class Store:
 
     # ---- coordination between copies of the app ----
     @asynccontextmanager
-    async def lock(self, name: str, lease: float = 240, wait: float = 100):
+    async def lock(self, name: str, lease: float = 270, wait: float = 100):
         """One holder at a time. The lease frees it if the holder crashes. It outlasts the two
-        TMS calls one message can need, at 115 seconds each (see tms/transport.py)."""
+        TMS calls one message can need, at up to 125 seconds each (see tms/transport.py)."""
         owner, give_up = uuid.uuid4().hex, ts() + wait
         while not self._take(name, owner, lease):
             if ts() > give_up: raise TimeoutError(f"busy: {name.split(':')[0]}")

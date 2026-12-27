@@ -29,6 +29,13 @@ class RateLimiter:
             await self.sleep(wait); waited += wait
         return waited
 
+    def pause(self, seconds: float) -> None:
+        """The TMS says the minute is used up, perhaps by calls made outside this app with the same key.
+        Fill the window, so every copy of the app waits until then."""
+        now = self.clock()
+        self.store.run(rates.update().where(rates.c.name == self.name)
+                       .values(stamps=[now + seconds - self.window] * self.limit, version=rates.c.version + 1))
+
     def _claim(self) -> float | None:
         """None when a slot was claimed, otherwise the seconds to wait before trying again."""
         now = self.clock()
@@ -55,13 +62,13 @@ class Transport:
         """Retries 429, 5xx and lost responses. A write must carry a key, and every
         retry reuses it, so a write that succeeded silently is not applied twice.
         Gives up after `deadline` seconds of trying, plus at most `queue` seconds waiting for
-        the shared limit, which clears within 60 s. A customer is waiting, so an unfinished write is
-        retried later in the background with the same key."""
+        the request limit, ours or a 429 from the TMS. It clears within 60 s. A customer is
+        waiting, so an unfinished write is retried later in the background with the same key."""
         if method != "GET" and not idempotency_key: raise ValueError("write without idempotency key")
         headers = dict(headers_extra or {})
         if idempotency_key: headers["Idempotency-Key"] = idempotency_key
-        why, start, queued = "", self.clock(), 0.0
-        for n in range(self.attempts):
+        why, start, queued, n = "", self.clock(), 0.0, 0
+        while True:
             queued += await self.limiter.acquire(self.queue - queued)      # no status on the error: treated as "outcome unknown"
             wait = random.uniform(0.5, 1) * self.base * 2 ** n
             try:
@@ -75,7 +82,12 @@ class Transport:
                     raise TmsError(why, r.status_code)
                 try: wait = max(wait, float(r.headers.get("Retry-After", 0)))
                 except ValueError: pass
-            log.warning("tms %s attempt %d failed: %s", method, n + 1, why)  # no path: it can hold ids
-            if n + 1 == self.attempts or self.clock() - start - queued + wait > self.deadline: break
+                if r.status_code == 429:               # not a failed attempt: wait for our turn, in acquire()
+                    log.warning("tms %s: request limit, waiting %.0f s", method, wait)
+                    self.limiter.pause(max(wait, 1))
+                    continue
+            n += 1
+            log.warning("tms %s attempt %d failed: %s", method, n, why)  # no path: it can hold ids
+            if n == self.attempts or self.clock() - start - queued + wait > self.deadline: break
             await self.sleep(wait)
         raise TmsError(why)

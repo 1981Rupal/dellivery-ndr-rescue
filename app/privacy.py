@@ -11,7 +11,7 @@ ADDRESS = re.compile(
     r"(?:\b(?:flat|house|plot|door|h\.?\s?no|makaan|ghar no|block|[a-z]-\d+)\b|मकान|फ़?्?लैट|प्लॉट|घर (?:नंबर|नं)|எண்\s*\d|பிளாட்"
     rf"|\b\d{{1,5}}[a-z]?(?:/\d+)?,?\s+(?:[^\s\d]+\s+){{0,4}}?{STREET})[^\n।?]*", re.I)
 # A name after "my name is" in any case, or a capitalised one after "call" ("call me" stays readable).
-NAME = re.compile(r"((?i:\b(?:my name is|name is|mera naam|naam|en peyar)|मेरा नाम|என் பெயர்)\s+|\b(?i:call|ask for|this is|i am|i'm)\s+(?=[A-Z][a-z]))(?!(?i:hai|is|today|tomorrow)\b)\S+(?:\s+[A-Z][a-z]+)?")
+NAME = re.compile(r"((?i:\b(?:my name is|name is|mera naam|naam|en peyar)|मेरा नाम|என் பெயர்)\s+|\b(?i:call|ask for|this is|i am|i'm)\s+(?=[A-Z][a-z]))(?!(?i:hai|is|today|tomorrow)\b)\S+(?:\s+[A-Z][a-z]+|\s+(?!है)[\u0900-\u097F]+)?")
 
 
 def mask(text: str, known: tuple[str | None, ...] = ()) -> str:

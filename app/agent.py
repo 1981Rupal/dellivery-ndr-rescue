@@ -150,7 +150,7 @@ async def _handle(s: State, text: str, ndr: dict, tms: Tms, llm, now: datetime) 
         cancel = i & {"rto", "reattempt", "address"} == {"rto"} and s.outcome in ("reattempt", "address_update")
         if not first_slot and not cancel: return _after_close(s, u, now)
 
-    if s.stage == "confirm" and _agrees(s, u, text): return await _execute(s, ndr, tms, now)
+    if s.stage == "confirm" and _agrees(s, u, text, now): return await _execute(s, ndr, tms, now)
     if s.stage == "confirm" and i == {"no"}:
         s.stage, s.asked = "open", "address" if s.proposal == "address_update" else None
         return say("ask_change", lang)
@@ -187,7 +187,12 @@ async def _handle(s: State, text: str, ndr: dict, tms: Tms, llm, now: datetime) 
     if "abuse" in i:
         s.stage, s.outcome, s.needs_ops = "closed", "abuse", True
         return say("close_politely", lang) + _support(s)
-    if i & {"want", "yes"} and s.asked in ADDRESS_STEPS: return await _address(s, tms)
+    if s.stage == "confirm" and "yes" in i and not "want" in i:      # a yes with something else in it: read it back again
+        s.confused += 1
+        return _handoff(s) if s.confused >= MAX_CONFUSED else _readback(s)
+    if i & {"want", "yes"} and s.asked in ADDRESS_STEPS and s.confused < MAX_CONFUSED - 1:      # "yes" is not an address
+        s.confused += 1
+        return await _address(s, tms)
     either_or = s.asked == "keep" or (ndr["reason_code"] == "CUSTOMER_REFUSED" and not s.asked)
     if "want" in i or ("yes" in i and not either_or): return _slot(s, now)
 
@@ -215,17 +220,19 @@ def _asks_status(s: State, u: nlu.Understanding, text: str) -> bool:
             and (not u.day or u.day.isoformat() == s.draft.get("day")) and (not u.slot or u.slot == s.draft.get("slot")))
 
 
-def _agrees(s: State, u: nlu.Understanding, text: str) -> bool:
+def _agrees(s: State, u: nlu.Understanding, text: str, now: datetime) -> bool:
     """A yes to what we just read back: "yes", "haan bhej do", "yes, tomorrow evening".
     Any new detail, question or doubt is not a yes: it is read back again."""
-    if nlu.doubts(text): return False
-    sent = s.proposal == "reattempt" and u.intents == {"want"}         # "bhej do" to "shall we deliver on Tuesday?"
-    if not (nlu.agrees(text) or u.intents == {"yes"} or sent): return False
+    if "?" in text or nlu.KEEP.search(text): return False
+    bare = privacy.PHONE.sub(" ", when.read(text, now.date()).rest)    # without the day and slot, checked below
+    if s.proposal == "address_update":
+        if u.line1 and u.line1.lower() in s.draft["line1"].lower(): u.line1 = s.draft["line1"]      # "yes, flat 9 is correct"
+        for part in (s.draft["line1"], s.draft["line1"].split(",")[0], s.draft.get("landmark"), s.draft["pincode"]): bare = re.sub(re.escape(part or " "), " ", bare, flags=re.I)
+    if not nlu.plain_yes(bare, s.proposal): return False
     if u.intents - {"yes", "want", "abuse", INTENT.get(s.proposal, s.proposal)}: return False
     if s.proposal == "rto" and "want" in u.intents: return False       # "yes, I want it"
     new = {"day": u.day and u.day.isoformat(), "slot": u.slot, "line1": u.line1, "landmark": u.landmark, "pincode": u.pincode}
-    if any(v is not None and v != s.draft.get(k) for k, v in new.items()) or u.ruled_out: return False
-    return bool(u.day or u.slot or u.line1 or u.pincode) or not re.search(r"\d", privacy.PHONE.sub("", text))   # "yes but 2nd floor"
+    return not u.ruled_out and all(v is None or v == s.draft.get(k) for k, v in new.items())
 
 
 def _address_parts(s: State) -> bool: return any(k in s.draft for k in ("line1", "landmark", "pincode"))

@@ -149,32 +149,38 @@ class Service:
         if row and row["key"] != key:
             self.store.event(cid, "tms_blocked", action=action, why="a different one is already recorded for this NDR")
             raise TmsError("already written", 409)
-        if row and row["status"] == "done": return False
-        now, seen = None, None
-        if not row and action in ("reattempt", "rto"):
-            # Read the shipment before a first booking or return. Our database can be lost and
-            # ops can act outside it; the TMS cannot, so it decides.
+        if row and row["status"] == "done" and not self._undone(conv, action): return False
+        now = seen = None
+        if action in ("reattempt", "rto"):
+            # Read the shipment before a booking or return. Our database can be lost, ops can act
+            # outside it, and a repeated key only replays an old answer. The TMS decides.
             try: now = await self._tms_state(conv)
             except TmsError as e: unread = str(e)
             seen = now and verdict(now, action, payload)
             if seen == "conflict":
                 self.store.event(cid, "tms_blocked", action=action, why="the TMS already has a different one for this NDR")
-                raise TmsError("already in TMS", 409)
-        if not row:
+                raise TmsError("the order is already going back to the seller" if now["status"] == "RTO_CONFIRMED" else "a different slot is already booked", 409)
+        status = "done" if seen == "same" else "pending"
+        if row: self.store.run(W.update().where(W.c.key == key).values(status=status))
+        else:
             values = dict(key=key, tenant=conv["tenant"], ndr_id=conv["ndr_id"], action=action,
-                          conversation_id=cid, payload=payload, status="done" if seen == "same" else "pending")
+                          conversation_id=cid, payload=payload, status=status)
             try: self.store.run(W.insert().values(**values))
             except IntegrityError: raise TmsError("concurrent write", 409)
         check = self._supersede(conv, action, now)
         if seen == "same":
             self.store.event(cid, "tms_ok", action=action, payload=payload, by="already in TMS")
             return check
-        if not row and action in ("reattempt", "rto") and not now:      # do not book blind: the retry reads first
+        if action in ("reattempt", "rto") and not now:      # do not book blind: the retry reads first
             self.store.event(cid, "tms_failed", action=action, why=f"could not read the shipment first: {unread}", will_retry=True)
             raise TmsError("could not read the shipment first, will retry")
-        if row: self.store.run(W.update().where(W.c.key == key).values(status="pending"))
         await self._send(conv, key, action, payload, by)
         return check
+
+    def _undone(self, conv: dict, action: str) -> bool:
+        """An opposite change was saved too, so our "done" may no longer be what the TMS holds."""
+        return bool(self.store.one(sa.select(W.c.key).where(W.c.tenant == conv["tenant"], W.c.ndr_id == conv["ndr_id"], W.c.status == "done",
+                                                            W.c.action.in_({"rto": ("reattempt",), "reattempt": ("rto",)}.get(action, ())))))
 
     async def _tms_state(self, conv: dict) -> dict:
         """What the TMS holds now, and what happened since the last failed delivery."""
@@ -262,6 +268,7 @@ class Service:
     async def ops_action(self, cid: str, action: str, payload: dict):
         async with self.chat(cid):
             conv = self.store.get(cid)
+            if conv["channel"] == "eval": raise ValueError("This chat belongs to an automated test, so the desk cannot change it. Use New test shipment instead")
             if action == "reattempt":
                 if payload.get("date") not in [d.isoformat() for d in agent.valid_days(datetime.now(IST))] or payload.get("slot") not in agent.SLOT_CUTOFF:
                     raise ValueError("Pick today to 3 days ahead, not a Sunday, and a slot")

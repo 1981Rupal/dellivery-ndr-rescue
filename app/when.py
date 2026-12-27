@@ -62,7 +62,7 @@ DAYS = [
     (rx(r"next week|agle hafte|agle week", r"अगले हफ्ते|अगले हफ़्ते|अगले सप्ताह|அடுத்த வாரம்"), lambda m, t: t + timedelta(7)),
     (rx(r"day after(?: tomorrow| tmrw)?|parson?|na+lai(?:k+u)? ma?ru ?na+l", r"परसों|நாளை மறுநாள்|நாளை மறுதினம்|நாளன்னைக்கு|நாளைக்கு மறுநாள்"), lambda m, t: t + timedelta(2)),
     (rx(r"tomorrow|tomm?or+ow?|tmrw|tmr|tmw|kal|kl|na+lai(?:k+u)?", r"(?<!\S)कल|நாளை"), lambda m, t: t + timedelta(1)),
-    (rx(r"today|tonight|aaj|inn?a?ik+u|in[dr]+u", r"(?<!\S)आज|இன்று|இன்னைக்கு|இன்னிக்கு"), lambda m, t: t),
+    (rx(r"today|tonight|this(?= (?:morning|afternoon|evening|noon)\b)|aaj|inn?a?ik+u|in[dr]+u", r"(?<!\S)आज|இன்று|இன்னைக்கு|இன்னிக்கு"), lambda m, t: t),
     *((p, lambda m, t, i=i: t + timedelta((i - t.weekday()) % 7)) for i, p in enumerate(WEEKDAYS)),
 ]
 
@@ -94,7 +94,7 @@ GO = rx(r"come|deliver|send|bring|drop|re-?schedule|aana|aa ?jao|aao|aaiye|aaye|
 NOT_BEFORE = rx(r"not|cannot|\w+n't|cant|wont|dont|never|nobody|no ?one|except|unavailable|travell?ing|busy|away|leaving|out of (?:station|town|city)")
 NOT_AFTER = rx(r"nahin?|nahi|nai|nhi|mat|na(?= (?:aana|aao|aaye|bhej))|bahar|illa+|ma+t+[ae]+n\w*|mudiya\w*|ven(?:d)?a+m|\w+a+[dt]h?e+(?:nga|rgal)\w*",
                r"नहीं|नही|(?<!\S)(?:मत|न|ना)(?!\S)|बाहर|வேண்டாம்|வேணாம்|வேணா(?!\w)|ாதீ|இல்லை|இல்ல(?!\w)|மாட்ட|முடியாது|வெளியூர்")
-NOPE = re.compile(r"\W*(?:nahin?|nahi|illa|नहीं|இல்லை)\W+$", re.I)
+NOPE = re.compile(r"\W*(?:nahin?|nahi|nai|nhi|illa|नहीं|இல்லை)\W+(?:(?:yaa?r|bhai\w*|bhaiya|ji|sir|madam|are+y?|na|please|anna|यार|भाई|भैया|जी|सर|अरे|சார்|அண்ணா)\W+)*$", re.I)
 # Sounds negative, but rules no time out: "can't you come today?", "don't cancel", "not before 5".
 HARMLESS = rx(r"(?:can|won|could)'?t you|why (?:can|don)'?t|(?:don'?t|do not|never|not) (?:want to |\w+ )?(?:cancel|return|stop|worry|forget|refuse|band)|didn'?t (?:cancel|return|refuse)|"
               r"right away|not only|not (?:\w+ ){0,3}?(?=before|until|till)|or not|ya nahin?|band mat|cancel mat|wapa?s mat|mat (?:cancel|band|bhoo?l\w*)|no problem", r"या नहीं|रद्द मत|वापस मत|बंद मत")
@@ -164,7 +164,7 @@ def _ruled_out(clause: str, times: list[Time]) -> tuple[list[Time], list[re.Matc
             touching = after and GLUE.fullmatch(clause, m.end(), after.start)
             if pattern is NOT_BEFORE: hit = [after] if touching else [t for t in (before, after) if t]   # unclear which: drop both and ask
             elif before: hit = [before]
-            elif touching and NOPE.match(clause[:after.start]): hit = []                                 # "nahi, shaam ko" answers us
+            elif after and NOPE.match(clause[:after.start]): hit = []            # "nahi yaar, parso shaam" answers us
             else: hit = [after] if after and not GO.search(clause, after.end) else []
             if hit: out += hit; used.append(m)
     return out, used

@@ -172,9 +172,11 @@ erDiagram
 ## When things go wrong
 | Problem | What happens |
 |---|---|
-| TMS returns 429 or 500, or times out | Up to 6 attempts with growing waits, and the same key each time |
+| TMS returns 500 or times out | Up to 6 attempts with growing waits, and the same key each time |
+| TMS returns 429, too many requests | Every copy of the app waits until the TMS says it is free, up to 90 seconds. It does not count as a failed attempt |
+| Ops book the same slot again after a return | Refused. We read the shipment first, because the TMS would only replay its old "booked" answer |
 | Many chats at once | One shared limit of 30 requests a minute per TMS key, kept in the database |
-| The app crashes while handling a chat | The lock expires after 4 minutes and the next message carries on |
+| The app crashes while handling a chat | The lock expires after 4.5 minutes and the next message carries on |
 | The webhook and the poll bring the same shipment | A lock makes sure the customer is contacted once |
 | The AI is slow, fails or is not set up | The agent asks again, then hands over |
 | A shipment has missing fields or a new brand or reason | Gaps are filled with safe defaults and the chat still starts |

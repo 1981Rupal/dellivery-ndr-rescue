@@ -243,3 +243,30 @@ def test_long_input_is_read_quickly():
     start = time.perf_counter()
     for text in ("yes " * 500, " " * 2000, "please " * 300 + "x", "flat 1, " * 250, "not " * 500 + "tomorrow"): nlu.understand(text, NOW.date(), True)
     assert time.perf_counter() - start < 5
+
+
+@pytest.mark.parametrize("first, answer, saved", [
+    ("tomorrow evening", "yes, I will be at the hospital then", False), ("tomorrow evening", "Yes, speaking", False),
+    ("tomorrow evening", "yes the shop is closed that day", False), ("कल शाम", "हाँ मैं बाहर हूँ", False),
+    ("kal shaam", "haan main shehar se bahar hoon", False), ("நாளை மாலை", "ஆமா நான் ஊர்ல இல்ல", False),
+    ("cancel it", "Yes, my husband will accept the parcel", False), ("cancel it", "haan rakh lunga main parcel", False),
+    ("tomorrow evening", "yes, I will be at home", True), ("kal shaam", "haan main ghar par rahunga", True),
+    ("कल शाम", "हाँ मैं घर पर रहूँगा", True), ("நாளை மாலை", "ஆமா நான் வீட்டில் இருப்பேன்", True),
+    ("cancel it", "yes I don't want it", True), ("can I pay online", "yes change it to online", True),
+])
+def test_a_yes_counts_only_when_the_rest_is_harmless(first, answer, saved):
+    assert bool(chat(first, answer)[1].writes) == saved
+
+@pytest.mark.parametrize("turns, want", [
+    (["kal shaam", "nahi yaar parso shaam", "haan"], [("reattempt", {"date": "2026-12-30", "slot": "evening"})]),
+    (["Can you come this evening?", "yes"], [("reattempt", {"date": "2026-12-28", "slot": "evening"})]),
+    (["Mera whatsapp band ho gaya tha. Kal shaam ko aa jao", "haan"], [("reattempt", {"date": "2026-12-29", "slot": "evening"})]),
+    (["No more calls needed, just deliver tomorrow morning", "yes"], [("reattempt", {"date": "2026-12-29", "slot": "morning"})]),
+    (["stop calling me"], [("opt_out", {})]), (["roz roz message aa rahe hai, band karo yaar"], [("opt_out", {})]),
+    (["Not Flat 3, it is Flat 13, Maple Court, near Esteem Mall, 560024", "yes"],
+     [("address_update", {"line1": "Flat 13, Maple Court", "landmark": "Esteem Mall", "pincode": "560024"})]),
+    (["Ghar ka number 7 hai, Ashok Vihar, 110052", "no landmark", "haan"],
+     [("address_update", {"line1": "Ghar ka number 7, Ashok Vihar", "landmark": "", "pincode": "110052"})]),
+])
+def test_findings_of_the_second_review(turns, want):
+    assert chat(*turns)[1].writes == want

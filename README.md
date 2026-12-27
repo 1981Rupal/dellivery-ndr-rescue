@@ -117,7 +117,7 @@ Every setting is explained in [.env.example](.env.example).
 ### Tests
 | Command | What it checks |
 |---|---|
-| `python -m pytest` | 176 tests: conversations, and end to end against a fake TMS that fails and loses replies |
+| `python -m pytest` | 202 tests: conversations, and end to end against a fake TMS that fails and loses replies |
 | `python -m evals.run` | The 300 sample conversations and four safety rules |
 | `python scripts/smoke.py [app url]` | 8 customers through a running app, with each result checked in the real TMS sandbox |
 
@@ -144,6 +144,9 @@ What checking the AI's work changed:
   | First | 67 of 76 |
   | Second | 45 of 54 |
   | Third | 49 of 50 |
+  | A second judge review | 103 of 113 (65 of 67 ordinary chats, 38 of 46 awkward ones) |
+
+  That second review also found that a "too many requests" answer from the TMS was treated as a failure, and that "yes, I'm away" counted as a yes. Both are fixed and tested.
 
 - **Using the live app** showed the agent repeating its full question when a customer gave only a day. It now asks only for what is missing.
 - **Reviewing by hand** led to a full redesign of the first console.
