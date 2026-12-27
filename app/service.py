@@ -12,11 +12,16 @@ from sqlalchemy.exc import IntegrityError
 
 from . import agent, config
 from .agent import IST, State, TmsError
-from .store import Store, brands as B, conversations as C, optouts, ts, writes as W
+from .nlu import PROMISE, understand
+from .store import Store, brands as B, conversations as C, events as E, optouts, ts, writes as W
 from .tms.client import TmsClient
 
 log = logging.getLogger("ndr")
 RESCUED = ("reattempt", "address_update", "prepaid")
+TESTS = ("eval", "demo")      # channels shown as "Test runs": the test hooks, and "New test shipment" in the console
+# What each decision cancels, if it was still waiting to be retried.
+CONTRADICTS = {"rto": ("reattempt", "address_update", "prepaid"), "reattempt": ("rto",)}
+EVENT = {"reattempt": "REATTEMPT_SCHEDULED", "rto": "RTO_CONFIRMED", "address_update": "ADDRESS_UPDATED", "prepaid": "PAYMENT_LINK_SENT"}
 
 
 def complete(ndr: dict) -> dict:
@@ -29,7 +34,25 @@ def complete(ndr: dict) -> dict:
                 "address": a | {k: a.get(k) or "" for k in ("line1", "city", "pincode")}}
 
 
+class Unsure(Exception):
+    """An ops message that needs a second, deliberate click."""
+
+
 def digest(*parts: str) -> str: return hashlib.sha256("|".join(parts).encode()).hexdigest()
+
+
+def failed_at(ndr: dict) -> float | None:
+    """When the delivery failed, if the TMS said so in a form we can read."""
+    try: return datetime.fromisoformat(ndr["attempted_at"]).timestamp()
+    except (KeyError, TypeError, ValueError): return None
+
+
+def verdict(now: dict, action: str, payload: dict) -> str | None:
+    """Compare a change with what the TMS holds: already the "same", a "conflict", or None (safe to send)."""
+    if now["status"] == "RTO_CONFIRMED": return "same" if action == "rto" else "conflict"
+    if action == "reattempt" and EVENT[action] in now["since"]:
+        return "same" if now["next"] == {"date": payload.get("date"), "slot": payload.get("slot")} else "conflict"
+    return None
 
 
 class Service:
@@ -41,8 +64,10 @@ class Service:
     def chat(self, cid: str): return self.store.lock(f"chat:{cid}")   # one message at a time per chat
 
     # ---- brand settings: defaults, then brands.json, then what ops saved in the console ----
-    def brand(self, name: str) -> dict:
-        saved = self.store.one(sa.select(B.c.settings).where(B.c.name == name))
+    def brand(self, name: str, channel: str = "pilot") -> dict:
+        """The test hooks always get the shipped settings: the demo console is public, and an edit
+        there must not change what an automated test sees."""
+        saved = channel != "eval" and self.store.one(sa.select(B.c.settings).where(B.c.name == name))
         return agent.DEFAULT_BRAND | config.BRANDS.get(name, {}) | (saved["settings"] if saved else {})
 
     def save_brand(self, name: str, settings: dict):
@@ -62,7 +87,7 @@ class Service:
             cid = self.store.create(state=asdict(s), stage="closed", outcome="opt_out", language="en", needs_ops=False, **base)
             self.store.event(cid, "skipped", why="customer opted out earlier")
             return cid, []
-        s, text = agent.open_conversation(ndr, self.brand(ndr["brand"]))
+        s, text = agent.open_conversation(ndr, self.brand(ndr["brand"], channel))
         cid = self.store.create(state=asdict(s), stage=s.stage, language=s.language, needs_ops=False, **base)
         self.store.event(cid, "ndr", reason=ndr["reason_code"], remark=ndr.get("courier_remark"), attempt=ndr.get("attempt_no"))
         self.store.event(cid, "agent", text=text)
@@ -75,22 +100,24 @@ class Service:
             self.store.update(cid, replied=True)
             s = State(**conv["state"])
             # Opt-out is honoured even while a human is driving.
-            from .nlu import understand
             stop = "opt_out" in understand(text, datetime.now(IST).date()).intents
-            if conv["mode"] == "human" and not stop: return []
-            rules = self.brand(conv["brand"])            # a change in the console applies from the next message
+            # A takeover silences the agent, except in a test-hook chat: the caller is waiting for the reply.
+            if conv["mode"] == "human" and conv["channel"] != "eval" and not stop: return []
+            rules = self.brand(conv["brand"], conv["channel"])   # a change in the console applies from the next message
             s.allowed, s.languages, s.tone, s.support = (rules[k] for k in ("allowed_actions", "languages", "tone", "support"))
-            calls = s.llm_calls
-            replies = await agent.handle(s, text, conv["ndr"], Port(self, conv), self.llm, datetime.now(IST))
+            calls, port = s.llm_calls, Port(self, conv)
+            replies = await agent.handle(s, text, conv["ndr"], port, self.llm, datetime.now(IST))
+            s.needs_ops |= port.check
             if s.llm_calls > calls: self.store.event(cid, "llm", note="masked message classified by LLM")
             if s.outcome == "opt_out": self._opt_out(conv)
             for r in replies: self.store.event(cid, "agent", text=r)
             self._save(conv, s)
             return replies
 
-    def _save(self, conv: dict, s: State):
+    def _save(self, conv: dict, s: State, handled: bool = False):
         v = dict(state=asdict(s), stage=s.stage, outcome=s.outcome, language=s.language, needs_ops=s.needs_ops)
-        if s.stage == "closed" and s.outcome not in ("handoff", "no_reply", "abuse") and not conv["resolved_at"]: v["resolved_at"] = ts()
+        done = handled or s.outcome not in ("handoff", "no_reply", "abuse")      # those three wait for a person
+        if s.stage == "closed" and done and not conv["resolved_at"]: v["resolved_at"] = ts()
         if s.outcome != conv["outcome"]: self.store.event(conv["id"], "outcome", outcome=s.outcome, needs_ops=s.needs_ops)
         self.store.update(conv["id"], **v)
 
@@ -100,7 +127,7 @@ class Service:
         """Pilot: per customer (phone), as Legal asked. Automated tests: per shipment,
         as the TMS models it. The sandbox gives every generated test NDR the same
         phone number, so a per-phone rule would let one test's STOP silence the rest."""
-        if channel == "eval": return digest(tenant, "awb", ndr["awb"])
+        if channel in TESTS: return digest(tenant, "awb", ndr["awb"])
         return digest(tenant, ndr["customer"].get("phone") or ndr["awb"])
 
     def opted_out(self, tenant: str, ndr: dict, channel: str) -> bool:
@@ -111,8 +138,9 @@ class Service:
         except IntegrityError: pass
 
     # ---- write-back ----
-    async def write(self, conv: dict, action: str, payload: dict, by: str = "agent"):
-        """Record the intent first, then call the TMS with a key derived from it."""
+    async def write(self, conv: dict, action: str, payload: dict, by: str = "agent") -> bool:
+        """Record the intent first, then call the TMS with a key derived from it.
+        Returns True when a person should check the shipment afterwards."""
         cid, who = conv["id"], (W.c.tenant == conv["tenant"], W.c.ndr_id == conv["ndr_id"], W.c.action == action)
         key = digest(conv["tenant"], conv["ndr_id"], action, repr(sorted(payload.items())))
         row = self.store.one(sa.select(W).where(*who))
@@ -121,37 +149,52 @@ class Service:
         if row and row["key"] != key:
             self.store.event(cid, "tms_blocked", action=action, why="a different one is already recorded for this NDR")
             raise TmsError("already written", 409)
-        if row and row["status"] == "done": return
-        if not row:
-            seen = await self._already_in_tms(conv, action, payload)
+        if row and row["status"] == "done": return False
+        now, seen = None, None
+        if not row and action in ("reattempt", "rto"):
+            # Read the shipment before a first booking or return. Our database can be lost and
+            # ops can act outside it; the TMS cannot, so it decides.
+            try: now = await self._tms_state(conv)
+            except TmsError as e: unread = str(e)
+            seen = now and verdict(now, action, payload)
             if seen == "conflict":
                 self.store.event(cid, "tms_blocked", action=action, why="the TMS already has a different one for this NDR")
                 raise TmsError("already in TMS", 409)
+        if not row:
             values = dict(key=key, tenant=conv["tenant"], ndr_id=conv["ndr_id"], action=action,
                           conversation_id=cid, payload=payload, status="done" if seen == "same" else "pending")
             try: self.store.run(W.insert().values(**values))
             except IntegrityError: raise TmsError("concurrent write", 409)
-            if seen == "same":
-                self.store.event(cid, "tms_ok", action=action, payload=payload, by="already in TMS")
-                return
+        check = self._supersede(conv, action, now)
+        if seen == "same":
+            self.store.event(cid, "tms_ok", action=action, payload=payload, by="already in TMS")
+            return check
+        if not row and action in ("reattempt", "rto") and not now:      # do not book blind: the retry reads first
+            self.store.event(cid, "tms_failed", action=action, why=f"could not read the shipment first: {unread}", will_retry=True)
+            raise TmsError("could not read the shipment first, will retry")
+        if row: self.store.run(W.update().where(W.c.key == key).values(status="pending"))
         await self._send(conv, key, action, payload, by)
+        return check
 
-    async def _already_in_tms(self, conv: dict, action: str, payload: dict) -> str | None:
-        """Read the shipment before a first booking or return. Our database can be lost
-        and ops can act outside it; the TMS cannot, so it decides. Returns "same",
-        "conflict" or None. Best effort: if the read fails, our own records still guard.
-        Runs only before the first attempt, never before a retry of our own write."""
-        if action not in ("reattempt", "rto"): return None
-        try: sh = await self.tms(conv).shipment(conv["awb"])
-        except TmsError: return None
+    async def _tms_state(self, conv: dict) -> dict:
+        """What the TMS holds now, and what happened since the last failed delivery."""
+        sh = await self.tms(conv).shipment(conv["awb"])
         events = [e.get("event") for e in sh.get("timeline") or []]
         failed = max((i for i, e in enumerate(events) if e == "DELIVERY_FAILED"), default=-1)
-        since, status = set(events[failed + 1:]), sh.get("status")
-        if action == "rto": return "same" if status == "RTO_CONFIRMED" else None
-        if status == "RTO_CONFIRMED": return "conflict"
-        if "REATTEMPT_SCHEDULED" in since:
-            return "same" if sh.get("next_attempt") == {"date": payload.get("date"), "slot": payload.get("slot")} else "conflict"
-        return None
+        return {"status": sh.get("status"), "since": events[failed + 1:], "next": sh.get("next_attempt")}
+
+    def _supersede(self, conv: dict, action: str, now: dict | None) -> bool:
+        """The latest decision wins: an unfinished write that contradicts it must never be retried.
+        Its first call may still have reached the TMS. True unless the TMS shows that it did not."""
+        rows = self.store.run(sa.select(W).where(W.c.tenant == conv["tenant"], W.c.ndr_id == conv["ndr_id"],
+                                                 W.c.status == "pending", W.c.action.in_(CONTRADICTS.get(action, ()))))
+        landed = False
+        for w in rows:
+            self.store.run(W.update().where(W.c.key == w["key"]).values(status="superseded"))
+            reached = not now or EVENT[w["action"]] in now["since"]
+            self.store.event(conv["id"], "tms_dropped", action=w["action"], by=action, reached=reached)
+            landed |= reached
+        return landed
 
     async def _send(self, conv, key, action, payload, by):
         try: await self.tms(conv).write(action, conv["ndr"], payload, key)
@@ -166,10 +209,22 @@ class Service:
         """Outcome unknown after all retries: try again later with the same key."""
         for w in self.store.run(sa.select(W).where(W.c.status == "pending")):
             async with self.chat(w["conversation_id"]):
-                now = self.store.one(sa.select(W).where(W.c.key == w["key"]))
-                if not now or now["status"] != "pending": continue
+                row = self.store.one(sa.select(W).where(W.c.key == w["key"]))
+                if not row or row["status"] != "pending": continue
                 conv = self.store.get(w["conversation_id"])
-                try: await self._send(conv, w["key"], w["action"], w["payload"], "retry")
+                try:
+                    # Things may have changed since the first call, so look before sending it again.
+                    seen = verdict(await self._tms_state(conv), w["action"], w["payload"]) if w["action"] != "opt_out" else None
+                    late = w["action"] == "reattempt" and not agent.bookable({"day": w["payload"]["date"], "slot": w["payload"]["slot"]}, datetime.now(IST))
+                    if seen == "conflict" or (late and seen != "same"):
+                        self.store.run(W.update().where(W.c.key == w["key"]).values(status="superseded"))
+                        self.store.event(conv["id"], "tms_blocked", action=w["action"], why="the slot has passed" if late else "the shipment has changed since")
+                        self.store.update(conv["id"], needs_ops=True, state=conv["state"] | {"needs_ops": True})
+                        continue
+                    if seen == "same":
+                        self.store.run(W.update().where(W.c.key == w["key"]).values(status="done"))
+                        self.store.event(conv["id"], "tms_ok", action=w["action"], payload=w["payload"], by="already in TMS")
+                    else: await self._send(conv, w["key"], w["action"], w["payload"], "retry")
                 except TmsError: continue
                 if conv["outcome"] in (None, "handoff", "no_reply"):
                     s = State(**conv["state"])
@@ -194,12 +249,14 @@ class Service:
             self.store.update(cid, mode="human" if human else "bot")
             self.store.event(cid, "takeover" if human else "release")
 
-    async def ops_message(self, cid: str, text: str):
+    async def ops_message(self, cid: str, text: str, sure: bool = False):
+        promise = bool(PROMISE.search(text))
+        if promise and not sure: raise Unsure("This mentions a refund, discount or free delivery, which only the brand can promise")
         async with self.chat(cid):
             conv = self.store.get(cid)
             if self.opted_out(conv["tenant"], conv["ndr"], conv["channel"]): raise PermissionError("Customer opted out")
             if conv["mode"] != "human": raise PermissionError("Take over first")
-            self.store.event(cid, "ops", text=text)
+            self.store.event(cid, "ops", text=text, **({"promise": True} if promise else {}))
             self.store.update(cid)
 
     async def ops_action(self, cid: str, action: str, payload: dict):
@@ -208,15 +265,15 @@ class Service:
             if action == "reattempt":
                 if payload.get("date") not in [d.isoformat() for d in agent.valid_days(datetime.now(IST))] or payload.get("slot") not in agent.SLOT_CUTOFF:
                     raise ValueError("Pick today to 3 days ahead, not a Sunday, and a slot")
-            if action != "resolve": await self.write(conv, action, payload, by="ops")
+            check = action != "resolve" and await self.write(conv, action, payload, by="ops")
             s = State(**conv["state"])
-            s.stage, s.needs_ops = "closed", False
+            s.stage, s.needs_ops = "closed", check       # stays on when an earlier, opposite call may have reached the TMS
             if action != "resolve":
                 if action not in s.written: self._confirm(conv, action, payload)   # a second click sends nothing
                 s.outcome = action; s.written.append(action)
                 self._booked(s, action, payload)
             self.store.event(cid, "ops_resolved", action=action)
-            self._save(conv, s)
+            self._save(conv, s, handled=True)
 
     # ---- background ----
     async def ingest(self, ndr: dict):
@@ -270,13 +327,16 @@ class Service:
 
     # ---- metrics ----
     def metrics(self) -> dict:
-        rows = self.store.run(sa.select(C.c.outcome, C.c.replied, C.c.needs_ops, C.c.created_at, C.c.resolved_at, C.c.reason, C.c.state)
+        rows = self.store.run(sa.select(C.c.outcome, C.c.replied, C.c.needs_ops, C.c.created_at, C.c.resolved_at, C.c.reason, C.c.state, C.c.ndr)
                               .where(C.c.channel == "pilot"))
         rows = [r for r in rows if r["outcome"] != "opt_out" or r["replied"]]
         n, saved = len(rows), sum(r["outcome"] in RESCUED for r in rows)
         times = [r["resolved_at"] - r["created_at"] for r in rows if r["resolved_at"]]
+        waits = [r["created_at"] - at for r in rows if (at := failed_at(r["ndr"])) and at <= r["created_at"]]
+        sent = self.store.one(sa.select(sa.func.count().label("n")).select_from(E.join(C, C.c.id == E.c.conversation_id))
+                              .where(C.c.channel == "pilot", E.c.kind.in_(("agent", "ops"))))["n"]
         tin, tout = (sum(r["state"]["llm_tokens"][k] for r in rows) for k in (0, 1))
-        cost = (tin * config.USD_IN + tout * config.USD_OUT) / 1e6 * config.USD_INR + n * config.MESSAGE_INR
+        cost = (tin * config.USD_IN + tout * config.USD_OUT) / 1e6 * config.USD_INR + sent * config.MESSAGE_INR
         by, outcomes = {}, {}
         for r in rows:
             b = by.setdefault(r["reason"], [0, 0]); b[0] += 1; b[1] += r["outcome"] in RESCUED
@@ -284,15 +344,16 @@ class Service:
         return {"contacted": n, "replied": sum(r["replied"] for r in rows), "resolved": len(times), "rescued": saved,
                 "rescued_pct": round(100 * saved / n, 1) if n else None, "needs_ops": sum(r["needs_ops"] for r in rows),
                 "median_minutes_to_resolve": round(median(times) / 60, 1) if times else None,
+                "median_minutes_to_contact": round(median(waits) / 60, 1) if waits else None,
                 "inr_per_rescue": round(cost / saved, 2) if saved else None, "by_reason": by, "outcomes": outcomes,
                 "returns_avoided_inr": [saved * x for x in config.RTO_INR]}
 
 
 class Port:
     """What the agent may ask of the TMS, bound to one conversation."""
-    def __init__(self, service: Service, conv: dict): self.service, self.conv = service, conv
+    def __init__(self, service: Service, conv: dict): self.service, self.conv, self.check = service, conv, False
     async def pincode_ok(self, pincode: str) -> bool:
         ok = await self.service.tms(self.conv).pincode_ok(pincode)
         self.service.store.event(self.conv["id"], "pincode_check", pincode=pincode, serviceable=ok)
         return ok
-    async def write(self, action: str, ndr: dict, payload: dict): await self.service.write(self.conv, action, payload)
+    async def write(self, action: str, ndr: dict, payload: dict): self.check |= await self.service.write(self.conv, action, payload)

@@ -31,7 +31,7 @@ async function api(path, body) {
   if (r.status === 401) location.href = "/login";
   if (!r.ok) {
     const d = await r.json().catch(() => ({}));
-    throw Error(typeof d.detail === "string" ? d.detail : "That did not work. Please try again.");
+    throw Object.assign(Error(typeof d.detail === "string" ? d.detail : "That did not work. Please try again."), { status: r.status });
   }
   return r.json();
 }
@@ -82,6 +82,7 @@ const NOTES = {
   pincode_check: (d) => `Pincode ${d.pincode} ${d.serviceable ? "is serviceable" : "is not serviceable"}`,
   tms_ok: (d) => `${ACTION[d.action]} saved in TMS${d.payload.date ? `: ${niceDate(d.payload.date)}, ${d.payload.slot}` : ""}${{ ops: ", by ops", retry: ", on retry", "already in TMS": ", it was already there" }[d.by] || ""}`,
   tms_failed: (d) => `${ACTION[d.action]} not confirmed by the TMS (${d.why})${d.will_retry ? ". Retrying safely" : ""}`,
+  tms_dropped: (d) => `${ACTION[d.action]} will not be retried, because ${ACTION[d.by].toLowerCase()} was chosen instead. ${d.reached ? "Its first call may have reached the TMS, so check the shipment" : "It had not reached the TMS"}`,
   tms_blocked: (d) => `${ACTION[d.action]} blocked: ${d.why}`,
   outcome: (d) => OUTCOME[d.outcome] || d.outcome,
   takeover: () => "Ops took over", release: () => "Handed back to the agent", ops_resolved: () => "Closed by ops",
@@ -89,10 +90,10 @@ const NOTES = {
 };
 function line(e) {
   if (["customer", "agent", "ops"].includes(e.kind)) {
-    const who = { customer: "Customer", agent: e.data.reminder ? "Agent, reminder" : "Agent", ops: "Ops desk" }[e.kind];
+    const who = { customer: "Customer", agent: e.data.reminder ? "Agent, reminder" : "Agent", ops: e.data.promise ? "Ops desk, sent after a promise warning" : "Ops desk" }[e.kind];
     return el("div", { className: "msg " + e.kind }, e.data.text, el("small", { textContent: `${who}, ${clock(e.at)}` }));
   }
-  const cls = e.kind === "tms_ok" ? " ok" : /failed|blocked/.test(e.kind) ? " bad" : "";
+  const cls = e.kind === "tms_ok" ? " ok" : /failed|blocked|dropped/.test(e.kind) ? " bad" : "";
   return el("p", { className: "note" + cls, textContent: `${(NOTES[e.kind] || (() => e.kind))(e.data)}, ${clock(e.at)}` });
 }
 
@@ -109,6 +110,7 @@ async function drawTalk() {
   if (optedOut) reply.append(el("p", { textContent: "This customer opted out, so nobody can message them." }));
   else if (human) {
     reply.append(el("input", { className: "field", id: "say", value: typed, required: true, maxLength: 2000, placeholder: "Write to the customer", "aria-label": "Write to the customer", autocomplete: "off" }), el("button", { className: "btn main", textContent: "Send" }));
+    if (c.channel === "eval") reply.append(el("p", { textContent: "This chat came through the test hooks, so the agent keeps answering too." }));
     reply.onsubmit = async (e) => { e.preventDefault(); const text = $("say").value; $("say").value = ""; if (!(await act("messages", { text }))) $("say").value = text; };
   } else reply.append(el("p", { textContent: c.needs_ops ? "The agent has stopped here. Take over to write to the customer." : c.stage === "closed" ? "The agent has finished. Take over to write to the customer." : c.replied ? "The agent is replying. Take over to write to the customer yourself." : "Waiting for the customer. Take over to write to them yourself." }),
     c.stage === "closed" || c.needs_ops ? "" : el("button", { className: "btn", disabled: c.reminded, textContent: c.reminded ? "Reminder sent" : "Send the one reminder", onclick: () => act("remind", {}) }));
@@ -171,6 +173,7 @@ function drawSide() {
 async function act(path, body) {
   try { await api(`conversations/${current}/${path}`, body); await refresh(); return true; }
   catch (e) {
+    if (e.status === 428) return (await ask("promise-dialog")) && act(path, { ...body, sure: true });   // it sounds like a promise
     if (sideTab !== "facts") { sideTab = "facts"; drawn = ""; }
     await refresh();
     if ($("act-error")) $("act-error").textContent = e.message;
@@ -220,7 +223,7 @@ async function drawBrands() {
   });
   const head = (t, props = {}) => el("th", { scope: "col", textContent: t, ...props });
   $("brands").replaceChildren(el("div", {}, el("h2", { textContent: "What the agent may do for each brand" }),
-    el("p", { className: "small", textContent: "Applies from the customer's next message. When a customer asks for something a brand does not allow, the chat goes to the ops desk. The support contact is added to that hand-off message." })),
+    el("p", { className: "small", textContent: "Applies from the customer's next message, in pilot chats and new test shipments. Chats started through the test hooks always use the settings the app ships with. When a customer asks for something a brand does not allow, the chat goes to the ops desk. The support contact is added to that hand-off message." })),
     el("section", { className: "scroll" }, el("table", { className: "matrix" }, el("thead", {},
       el("tr", {}, head("Brand", { rowSpan: 2 }), head("Allowed actions", { colSpan: 4 }), head("Languages", { colSpan: 4 }), head("Tone", { rowSpan: 2 }), head("Support contact", { rowSpan: 2 }), head("", { rowSpan: 2 })),
       el("tr", {}, ...[...actions, ...languages].map(([, t]) => head(t)))), el("tbody", {}, ...body))));
@@ -296,7 +299,7 @@ async function drawQuality(text, name) {
 
 // ---- results ----
 function drawResults(m) {
-  const mins = m.median_minutes_to_resolve, share = (a, b) => (b ? (100 * a) / b : 0);
+  const mins = m.median_minutes_to_resolve, late = m.median_minutes_to_contact, share = (a, b) => (b ? (100 * a) / b : 0);
   const row = (...cells) => el("tr", {}, ...cells.map((c, i) => el("td", { className: i ? "n" : "" }, c)));
   const table = (head, rows) => el("table", {}, el("thead", {}, el("tr", {}, ...head.map((h) => el("th", { textContent: h })))), el("tbody", {}, ...rows));
   const bar = (pct) => { const i = el("i"); i.style.width = pct + "%"; return el("div", { className: "meter" }, i); };
@@ -304,12 +307,13 @@ function drawResults(m) {
   $("results").replaceChildren(headline,
     el("div", { className: "funnel" }, ...[["Contacted", m.contacted], ["Replied", m.replied], ["Resolved", m.resolved], ["Rescued", m.rescued]].map(([k, v]) => el("div", {}, el("b", { textContent: v }), k))),
     el("section", {}, el("h3", { textContent: "Against the pilot goals" }), table(["Measure", "Now", "Goal"], [
+      row("Median time from failed delivery to first message", late == null ? "No data" : late < 60 ? `${late} min` : `${Math.round(late / 60)} h`, "Under 30 min"),
       row("Median time to resolve", mins == null ? "No data" : mins < 60 ? `${mins} min` : `${(mins / 60).toFixed(1)} h`, "Under 2 h"),
       row("Cost per rescue (AI and message fees)", m.inr_per_rescue == null ? "No data" : "₹" + m.inr_per_rescue.toFixed(2), "Under ₹10"),
       row("Rescued, of those contacted", m.rescued_pct == null ? "No data" : m.rescued_pct + "%", "Not set"),
       row("Return cost saved, if delivered", rupees(m.returns_avoided_inr), "Not set"),
       row("Waiting for the ops desk", m.needs_ops, "As few as possible")]),
-      el("p", { className: "small", textContent: "Rescued means the TMS accepted a new slot, address or payment switch. A return costs the brand ₹150 to ₹200, so that cost is avoided only if the parcel is then delivered. RTO rate and re-attempt success need delivery results from the TMS." })),
+      el("p", { className: "small", textContent: "Rescued means the TMS accepted a new slot, address or payment switch. A return costs the brand ₹150 to ₹200, so that cost is avoided only if the parcel is then delivered. RTO rate and re-attempt success need delivery results from the TMS. The sandbox's failed deliveries were already days old when we first read them, so time to first message is long here." })),
     el("div", { className: "two" },
       el("section", {}, el("h3", { textContent: "Rescued by reason" }), table(["Reason", "", "Rescued"], Object.entries(m.by_reason).sort((a, b) => b[1][0] - a[1][0]).map(([k, [n, saved]]) => row(REASON[k] || k, bar(share(saved, n)), `${saved} of ${n}`)))),
       el("section", {}, el("h3", { textContent: "How conversations ended" }), table(["Outcome", "", "Count"], Object.entries(m.outcomes).sort((a, b) => b[1] - a[1]).map(([k, n]) => row(OUTCOME[k] || "Still open", bar(share(n, m.contacted)), n))))));

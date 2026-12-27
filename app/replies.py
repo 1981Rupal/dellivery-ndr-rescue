@@ -137,6 +137,11 @@ T: dict[str, dict[str, str]] = {
   "hinglish": "Aapko yeh order chahiye, ya seller ko wapas bhej dein?",
   "hi": "आपको यह ऑर्डर चाहिए, या विक्रेता को वापस भेज दें?",
   "ta": "இந்த ஆர்டர் வேண்டுமா, அல்லது விற்பனையாளருக்குத் திருப்பி அனுப்பலாமா?"},
+ "ask_keep_again": {
+  "en": "Sorry, I need to know which one. Reply DELIVER to get the order, or RETURN to send it back to the seller.",
+  "hinglish": "Maaf kijiye, dono mein se ek bataiye. Order chahiye to DELIVER likhein, seller ko wapas bhejna hai to RETURN likhein.",
+  "hi": "माफ़ कीजिए, दोनों में से एक बताइए। ऑर्डर चाहिए तो DELIVER लिखें, विक्रेता को वापस भेजना है तो RETURN लिखें।",
+  "ta": "மன்னிக்கவும், இரண்டில் ஒன்றைச் சொல்லவும். ஆர்டர் வேண்டும் என்றால் DELIVER, விற்பனையாளருக்குத் திருப்பி அனுப்ப RETURN என அனுப்பவும்."},
  "handoff": {
   "en": "I am passing this to our support team. They will contact you about this order.",
   "hinglish": "Main yeh hamari support team ko de raha hoon. Woh is order ke baare mein aapse sampark karenge.",

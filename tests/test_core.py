@@ -1,4 +1,5 @@
 import asyncio
+import time
 from datetime import date, datetime
 
 import httpx
@@ -154,3 +155,91 @@ def test_half_an_answer_is_acknowledged(turns, says):
 
 def test_only_open_slots_are_offered_today():
     assert agent.open_slots(NOW.date(), NOW.replace(hour=11)) == ["afternoon", "evening"]
+
+
+# ---- wording found by unscripted chats: a judge's, then our own ----
+MON, TUE, WED, THU = "2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31"
+def slot(day, part): return [("reattempt", day, part)]
+def address(*parts): return [("address_update", *parts)]
+RTO, PREPAID, OPT_OUT = [("rto",)], [("prepaid",)], [("opt_out",)]
+
+@pytest.mark.parametrize("answer", ["Yes, that is correct. Thanks!", "yes but call me before coming", "ok theek hai bhej dena", "sounds good", "that works",
+    "no problem", "haan kar do", "ha bhai", "जी हाँ", "हाँ कर दीजिए", "ஆமாங்க", "சரிங்க", "👍🏽"])
+def test_ordinary_yeses_book(answer):
+    assert [(a, *p.values()) for a, p in chat("tomorrow evening", answer)[1].writes] == slot(TUE, "evening")
+
+@pytest.mark.parametrize("answer", ["ok wait", "yes, who is this?", "yes but not tomorrow", "ok let me check", "great, another delay", "sure?", "haan kya",
+    "theek nahi hai", "ok cancel it instead", "right now I'm busy", "perfect timing lol no", "yes but 2nd floor", "ok but I need it earlier", "yesterday"])
+def test_a_doubt_is_not_a_yes(answer):
+    assert not chat("tomorrow evening", answer)[1].writes
+
+@pytest.mark.parametrize("turns, want", [
+    (["I won't be home tomorrow, come on Wednesday evening", "yes"], slot(WED, "evening")),              # used to book tomorrow
+    (["not in the morning, afternoon on 31st", "yes"], slot(THU, "afternoon")),
+    (["neither tomorrow nor wednesday works for me", "thursday evening", "yes"], slot(THU, "evening")),
+    (["kal mat aana, parso shaam ko aana", "haan"], slot(WED, "evening")),
+    (["कल मत आना, गुरुवार सुबह आना", "हाँ"], slot(THU, "morning")),
+    (["naalaiku varaatheenga", "yes"], []),
+    (["புதன்கிழமை வேண்டாம், வியாழன் மதியம்", "ஆமாம்"], slot(THU, "afternoon")),
+    (["tomorrow evening", "can we do the 31st instead?", "ok yes"], slot(THU, "evening")),
+    (["tomorrow evening", "No.", "31 morning", "ok"], slot(THU, "morning")),
+    (["३० तारीख को सुबह", "हाँ"], slot(WED, "morning")),
+    (["Dec 30 at 5pm", "yes"], slot(WED, "evening")),
+    (["tommorow evning", "yes"], slot(TUE, "evening")),
+    (["Can the rider come by Thursday, before lunch?", "yes"], slot(THU, "morning")),
+    (["3 days later, morning", "yes"], slot(THU, "morning")),
+])
+def test_the_right_day_is_booked(turns, want):
+    assert [(a, *p.values()) for a, p in chat(*turns)[1].writes] == want
+
+@pytest.mark.parametrize("turns, want", [
+    (["B-204, Shanti Apartments, Sector 21, 201301", "near metro station", "yes"], address("B-204, Shanti Apartments, Sector 21", "metro station", "201301")),
+    (["19/2 Temple Road, Malleswaram, 560003, opposite the park", "yes"], address("19/2 Temple Road, Malleswaram", "the park", "560003")),
+    (["Flat 5, Rose Villa, 560001, near SBI. Call me on 9876543210", "yes"], address("Flat 5, Rose Villa", "SBI", "560001")),
+    (["Flat 5, Rose Villa, near City Mall, 560001", "No, flat 6", "yes"], address("Flat 6, Rose Villa", "City Mall", "560001")),
+    (["House 3, Palm Grove, 682020, near lulu mall on wednesday morning", "yes", "yes"], address("House 3, Palm Grove", "lulu mall", "682020") + slot(WED, "morning")),
+    (["Flat 7, Sunrise Homes, 560034", "yes", "no landmark", "yes"], address("Flat 7, Sunrise Homes", "", "560034")),   # "yes" is not a landmark
+    (["வீட்டு எண் 8, நேரு தெரு, 641012, பள்ளி எதிரில்", "சரி"], address("வீட்டு எண் 8, நேரு தெரு", "பள்ளி", "641012")),
+    (["address is correct, come tomorrow morning", "yes"], slot(TUE, "morning")),
+])
+def test_addresses_people_really_type(turns, want):
+    assert [(a, *p.values()) for a, p in chat(*turns, reason_code="ADDRESS_ISSUE")[1].writes] == want
+
+@pytest.mark.parametrize("reason, turns, want", [
+    ("CUSTOMER_REFUSED", ["nahi lena mujhe", "haan"], RTO), ("CUSTOMER_REFUSED", ["yes", "return please", "yes"], RTO),
+    ("CUSTOMER_REFUSED", ["मुझे यह सामान नहीं लेना", "हाँ"], RTO), ("CUSTOMER_REFUSED", ["I never refused! come tomorrow evening", "yes"], slot(TUE, "evening")),
+    ("COD_NOT_READY", ["I'll pay by gpay", "yes"], PREPAID), ("COD_NOT_READY", ["यूपीआई से कर दूँगा", "हाँ"], PREPAID),
+    ("COD_NOT_READY", ["convert it to prepaid and deliver tomorrow evening", "yes", "yes"], PREPAID + slot(TUE, "evening")),
+])
+def test_returns_and_paying_online(reason, turns, want):
+    assert [(a, *p.values()) for a, p in chat(*turns, reason_code=reason)[1].writes] == want
+
+@pytest.mark.parametrize("text", ["Kindly refrain from messaging me", "please stop texting me", "unsubscribe", "mujhe message mat bhejo", "मैसेज करना बंद करो",
+    "மெசேஜ் பண்ணாதீங்க", "STOP!!! STOP!!!", "remove my number"])
+def test_every_way_to_opt_out(text):
+    assert [(a, *p.values()) for a, p in chat(text)[1].writes] == OPT_OUT
+
+@pytest.mark.parametrize("intent, texts", [
+    ("opt_out", ["Don't stop my order", "message nahi mila mujhe", "my phone stopped working", "मैसेज नहीं मिला", "message me before you come", "no calls came to my phone"]),
+    ("rto", ["Did you cancel my order?", "I want to return home first, come at 6", "order nahi mila", "ऑर्डर नहीं आया", "kal nahi chahiye, parso bhejo", "ஆர்டர் வரவில்லை"]),
+    ("address", ["come after 6", "I waited 45 minutes", "call me on 9876543210", "2 log ghar pe hain", "I live on the first floor"]),
+    ("abuse", ["is this a scam?", "worst service nobody called"]),
+    ("prepaid", ["no online please", "I ordered online", "phone pe baat karo", "फोन पे बात करो"]),
+])
+def test_words_that_only_look_like_a_request(intent, texts):
+    assert [t for t in texts if intent in nlu.understand(t, NOW.date()).intents] == []
+
+def test_asking_for_a_person_hands_over():
+    s, tms, _ = chat("I want to talk to a human")
+    assert s.outcome == "handoff" and s.needs_ops and not tms.writes
+
+def test_a_slot_that_closed_before_the_yes_is_not_booked():
+    tms, (s, _) = FakeTms(), agent.open_conversation(NDR)
+    asyncio.run(agent.handle(s, "today morning", NDR, tms, None, NOW))
+    out = asyncio.run(agent.handle(s, "yes", NDR, tms, None, NOW.replace(hour=11)))
+    assert not tms.writes and "cannot deliver then" in out[0]
+
+def test_long_input_is_read_quickly():
+    start = time.perf_counter()
+    for text in ("yes " * 500, " " * 2000, "please " * 300 + "x", "flat 1, " * 250, "not " * 500 + "tomorrow"): nlu.understand(text, NOW.date(), True)
+    assert time.perf_counter() - start < 5

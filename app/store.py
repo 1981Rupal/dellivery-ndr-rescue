@@ -12,7 +12,7 @@ from . import config
 meta = sa.MetaData()
 conversations = sa.Table("conversations", meta,
     sa.Column("id", sa.String(32), primary_key=True),
-    sa.Column("channel", sa.String(8), index=True),      # pilot | eval (kept out of metrics)
+    sa.Column("channel", sa.String(8), index=True),      # pilot | eval (test hooks) | demo (console). Only pilot counts in metrics
     sa.Column("tenant", sa.String(16), index=True),      # hash of the TMS key
     sa.Column("tms_api_key", sa.String(200)),            # only set for eval conversations
     sa.Column("awb", sa.String(64), index=True), sa.Column("ndr_id", sa.String(64), index=True),
@@ -31,7 +31,7 @@ writes = sa.Table("writes", meta,
     sa.Column("key", sa.String(64), primary_key=True), sa.Column("tenant", sa.String(16)),
     sa.Column("ndr_id", sa.String(64)), sa.Column("action", sa.String(20)),
     sa.Column("conversation_id", sa.String(32)), sa.Column("payload", sa.JSON),
-    sa.Column("status", sa.String(10), index=True),      # pending | done | rejected
+    sa.Column("status", sa.String(10), index=True),      # pending | done | rejected | superseded
     sa.UniqueConstraint("tenant", "ndr_id", "action"))
 optouts = sa.Table("optouts", meta, sa.Column("who", sa.String(64), primary_key=True), sa.Column("at", sa.Float))
 
@@ -82,8 +82,9 @@ class Store:
 
     # ---- coordination between copies of the app ----
     @asynccontextmanager
-    async def lock(self, name: str, lease: float = 120, wait: float = 100):
-        """One holder at a time. The lease frees it if the holder crashes."""
+    async def lock(self, name: str, lease: float = 240, wait: float = 100):
+        """One holder at a time. The lease frees it if the holder crashes. It outlasts the two
+        TMS calls one message can need, at 115 seconds each (see tms/transport.py)."""
         owner, give_up = uuid.uuid4().hex, ts() + wait
         while not self._take(name, owner, lease):
             if ts() > give_up: raise TimeoutError(f"busy: {name.split(':')[0]}")

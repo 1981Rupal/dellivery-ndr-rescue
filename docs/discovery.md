@@ -20,7 +20,7 @@ The 2,000 sample events: not reachable 38%, address issue 23%, future delivery 1
 | RTO rate, pilot brands | 31% | below 24% | TMS final status, against a hold-out group |
 | Re-attempt success | not given | above 70% | TMS: delivered / re-attempts booked |
 | Median time to resolve | not given | under 2 hours | NDR contacted to outcome saved |
-| Contacted within 30 min | not measured | all | NDR time to first message |
+| Contacted within 30 min | not measured | all, up to the pilot cap | NDR time to first message |
 | Cost per rescue | not measured | under ₹10 | LLM and message fees / rescued |
 | Double bookings, messages after STOP | n/a | zero | Audit timeline |
 
@@ -37,13 +37,14 @@ The 2,000 sample events: not reachable 38%, address issue 23%, future delivery 1
 3. **30 requests a minute** is shared by polling and live chats. A full scan of 2,000 NDRs is 40 pages, so polling is paced and chats go first.
 4. **An address fix does not book a slot.** We save the address; the customer may then ask for a slot.
 5. **Same-day cut-offs** (10:00, 14:00, 18:00) are our guess. Couriers must confirm.
-6. **Night messages.** Nobody mentioned quiet hours. 30-minute contact may conflict with them.
-7. **STOP: per customer or per shipment?** Legal said "never message them again". The TMS opt-out is per shipment: a new shipment for the same phone is not opted out. The pilot suppresses by phone; Karan should confirm the TMS will too.
+6. **30-minute contact.** Polling runs every 15 minutes: enough for a new NDR, not for a long backlog, so we need the webhook too. The pilot stops at a contact cap; customers beyond it stay with the desk.
+7. **Night messages.** Nobody mentioned quiet hours. 30-minute contact may conflict with them.
+8. **STOP: per customer or per shipment?** Legal said "never message them again", but the TMS opt-out is per shipment. The pilot blocks by phone; Karan should confirm the TMS will too.
 
 ## What the sandbox showed (probed 26 Dec)
 - A repeated Idempotency-Key replays the first answer, even with a different body. **A new key books again**, and the timeline shows two re-attempts. So one NDR must only ever produce one key.
 - The TMS accepts conflicting writes, such as a re-attempt after an RTO. The agent has to refuse them itself.
-- The NDR feed has no opt-out flag. Opt-outs made outside the agent are invisible unless each shipment is read, which costs quota. We would ask Karan to add one.
+- The NDR feed has no opt-out flag. Opt-outs made elsewhere are invisible unless each shipment is read. We would ask Karan to add one.
 - Generated test NDRs all share one phone number, so test opt-outs are kept per shipment.
 
 ## Risks
@@ -51,7 +52,7 @@ The 2,000 sample events: not reachable 38%, address issue 23%, future delivery 1
 |---|---|
 | Double booking after a lost TMS response | Same idempotency key on each retry, plus one write per NDR and action enforced by our database |
 | Our database is lost, or ops booked outside the agent | Before a first booking or return, read the shipment: the same booking counts as done, a different one goes to ops |
-| Wrong slot understood ("kal" is yesterday or tomorrow) | The date is read back and nothing is written without a "yes" |
+| Wrong slot understood ("kal" is yesterday or tomorrow; "not tomorrow") | A time they rule out is not booked; the date is read back and nothing is written without a "yes" |
 | Model invents a promise | The model only classifies; every customer sentence is fixed text |
 | PII reaches the LLM | Rules run first; the fallback gets a masked message only |
 | TMS down for long | Customer is told a person will follow up, never "done"; the write is retried |

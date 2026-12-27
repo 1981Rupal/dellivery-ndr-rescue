@@ -21,7 +21,7 @@ Worth trying next: a five-digit pincode, `give me 10% off`, `mera order kab aaye
 | One delivery get fixed | **New test shipment**, then reply as the customer and say "yes" | **Shipment** tab, and the timeline in the chat |
 | Your own failed delivery | Call the [test hooks](#your-own-shipments) with its AWB and your TMS key | **Inbox**, with the source set to **Test runs** |
 | Your own chats scored | **Quality**, then **Test your own file** | The same page. It names your file and the time it ran |
-| A brand's rules change | **Brands**, change a setting and save | The next message in any chat for that brand |
+| A brand's rules change | **Brands**, change a setting and save | The next message in a pilot chat or a **New test shipment** for that brand. Test-hook chats always use the shipped settings |
 | The pilot numbers move | In the **Inbox** with the source set to **Pilot**, open a chat and reply in **Customer's phone** | The numbers at the top |
 
 Files uploaded on **Quality** are only scored. They never change the inbox or the TMS. The console has the same steps under **How to test**.
@@ -32,9 +32,10 @@ The live console is a shared demo on sandbox data, so another visitor may have c
 - **Handles all five failure reasons:** not reachable, address issue, wants it later, refused, cash not ready.
 - **Fixes the delivery in the chat:** a new slot, a corrected address with a pincode check, a switch to prepaid, or a return.
 - **Asks before it acts.** It reads the change back, and nothing is saved without a "yes". STOP is the one exception, and takes effect at once.
+- **Listens for what does not suit.** "I won't be home tomorrow, come on Wednesday" is read as Wednesday.
 - **Never books twice,** even when the TMS fails or its reply is lost. [How that works](ARCHITECTURE.md#never-booking-twice).
 - **Never invents an offer.** Every sentence the agent sends is fixed text. AI may only help to understand a message.
-- **Knows when to stop.** After three misunderstandings, a TMS failure, or a request the brand does not allow, a person takes over.
+- **Knows when to stop.** After three misunderstandings, a TMS failure, a request for a person, or something the brand does not allow, the ops desk takes over.
 
 ![The Brands page: one table with allowed actions, languages, tone and support contact for each brand.](docs/images/brands.jpg)
 
@@ -56,8 +57,10 @@ The live console is a shared demo on sandbox data, so another visitor may have c
 **Known limits**
 - The chat is a WhatsApp-style web page, not WhatsApp itself.
 - The AI fallback is built and tested with a stand-in, but has not run with a real key. Without a key, the agent asks again and then hands over.
-- New shipments arrive by polling every 15 minutes. The webhook receiver is built but not registered with the TMS.
-- Cost per rescue counts AI use only, until a WhatsApp fee is set in `MESSAGE_INR`.
+- New shipments arrive by polling every 15 minutes, and contact stops at the `MAX_CONTACTS` cap. The webhook receiver is built but not registered with the TMS.
+- Rules cannot know every phrasing. When unsure, the agent asks again, and the read-back is the safety net.
+- The console has one shared password and no limit on sign-in attempts. That suits a public sandbox demo, not a real rollout.
+- Cost per rescue counts AI use only, until a fee per message is set in `MESSAGE_INR`.
 - "Rescued" means the TMS accepted a fix. The parcel still has to be delivered.
 
 ## Test it with your own data
@@ -76,7 +79,7 @@ curl -X POST $APP/api/eval/conversations -H "content-type: application/json" \
 curl -X POST $APP/api/eval/conversations/CONVERSATION_ID/messages -H "content-type: application/json" \
   -d '{"text": "kal shaam ko bhej do"}'
 ```
-These chats appear in the console under **Test runs**, and are left out of the pilot numbers.
+These chats appear in the console under **Test runs** and are left out of the pilot numbers. The agent always answers them: brand settings and **Take over** in the shared console do not affect them.
 
 ### Your own scripted conversations
 Open **Quality**, then **Test your own file**. You get the score, any safety rule broken, and every conversation to open and read, misses first. The page shows the file format. A file of failed deliveries, such as `ndr_events.jsonl`, works too: it shows the first message each customer would get. Nothing is saved and the TMS is not contacted.
@@ -114,7 +117,7 @@ Every setting is explained in [.env.example](.env.example).
 ### Tests
 | Command | What it checks |
 |---|---|
-| `python -m pytest` | 94 tests, end to end against a fake TMS that fails and loses replies |
+| `python -m pytest` | 176 tests: conversations, and end to end against a fake TMS that fails and loses replies |
 | `python -m evals.run` | The 300 sample conversations and four safety rules |
 | `python scripts/smoke.py [app url]` | 8 customers through a running app, with each result checked in the real TMS sandbox |
 
@@ -133,5 +136,14 @@ Every setting is explained in [.env.example](.env.example).
 What checking the AI's work changed:
 - **Probing the real sandbox** showed that a new idempotency key books a second time, which the TMS docs do not mention. The app now reads the shipment before a first booking.
 - **Trying unscripted chats** exposed errors the samples missed. One saved a delivery time inside an address. Another answered "when will I get my order?" with "already recorded". Both are now tests.
+- **A judge agent, then a reviewer agent,** played customers who do not follow a script. They found ordinary yeses rejected, a day the customer had ruled out being offered for booking, missed opt-outs, and an old booking that could be retried after the customer chose a return. Each cause was fixed and turned into tests.
+- **Measuring on new wording:** each batch below was written before it was run. The same AI wrote the batches and the rules, so this shows progress, not accuracy on real customers.
+
+  | Batch of new conversations | Right on the first run |
+  |---|---|
+  | First | 67 of 76 |
+  | Second | 45 of 54 |
+  | Third | 49 of 50 |
+
 - **Using the live app** showed the agent repeating its full question when a customer gave only a day. It now asks only for what is missing.
 - **Reviewing by hand** led to a full redesign of the first console.

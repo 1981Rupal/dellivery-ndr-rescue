@@ -1,6 +1,7 @@
 """HTTP transport for the TMS: rate limit, retries, backoff, idempotency."""
 import asyncio
 import logging
+import math
 import random
 import time
 
@@ -20,8 +21,13 @@ class RateLimiter:
     def __init__(self, store: Store, name: str, limit: int = 30, window: float = 60.0, clock=ts, sleep=asyncio.sleep):
         self.store, self.name, self.limit, self.window, self.clock, self.sleep = store, name, limit, window, clock, sleep
 
-    async def acquire(self) -> None:
-        while (wait := self._claim()) is not None: await self.sleep(wait)
+    async def acquire(self, patience: float = math.inf) -> float:
+        """Wait for a place, and return the seconds waited. Raises if it would take longer than `patience`."""
+        waited = 0.0
+        while (wait := self._claim()) is not None:
+            if waited + wait > patience: raise TmsError("TMS request limit reached")
+            await self.sleep(wait); waited += wait
+        return waited
 
     def _claim(self) -> float | None:
         """None when a slot was claimed, otherwise the seconds to wait before trying again."""
@@ -40,22 +46,23 @@ class RateLimiter:
 
 class Transport:
     def __init__(self, client: httpx.AsyncClient, limiter: RateLimiter, attempts: int = 6, base: float = 0.4,
-                 deadline: float = 25.0, sleep=asyncio.sleep, clock=time.monotonic):
+                 deadline: float = 25.0, queue: float = 90.0, sleep=asyncio.sleep, clock=time.monotonic):
         self.client, self.limiter, self.attempts, self.base = client, limiter, attempts, base
-        self.deadline, self.sleep, self.clock = deadline, sleep, clock
+        self.deadline, self.queue, self.sleep, self.clock = deadline, queue, sleep, clock
 
     async def request(self, method: str, path: str, *, idempotency_key: str | None = None,
                       headers_extra: dict | None = None, **kw) -> httpx.Response:
         """Retries 429, 5xx and lost responses. A write must carry a key, and every
         retry reuses it, so a write that succeeded silently is not applied twice.
-        Gives up after `deadline` seconds: a customer is waiting for the reply, and
-        an unfinished write is retried later in the background with the same key."""
+        Gives up after `deadline` seconds of trying, plus at most `queue` seconds waiting for
+        the shared limit, which clears within 60 s. A customer is waiting, so an unfinished write is
+        retried later in the background with the same key."""
         if method != "GET" and not idempotency_key: raise ValueError("write without idempotency key")
         headers = dict(headers_extra or {})
         if idempotency_key: headers["Idempotency-Key"] = idempotency_key
-        why, start = "", self.clock()
+        why, start, queued = "", self.clock(), 0.0
         for n in range(self.attempts):
-            await self.limiter.acquire()
+            queued += await self.limiter.acquire(self.queue - queued)      # no status on the error: treated as "outcome unknown"
             wait = random.uniform(0.5, 1) * self.base * 2 ** n
             try:
                 r = await self.client.request(method, path, headers=headers, **kw)
@@ -69,6 +76,6 @@ class Transport:
                 try: wait = max(wait, float(r.headers.get("Retry-After", 0)))
                 except ValueError: pass
             log.warning("tms %s attempt %d failed: %s", method, n + 1, why)  # no path: it can hold ids
-            if n + 1 == self.attempts or self.clock() - start + wait > self.deadline: break
+            if n + 1 == self.attempts or self.clock() - start - queued + wait > self.deadline: break
             await self.sleep(wait)
         raise TmsError(why)

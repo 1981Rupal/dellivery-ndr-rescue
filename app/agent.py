@@ -9,12 +9,14 @@ from datetime import date, datetime, timedelta
 from typing import Protocol
 from zoneinfo import ZoneInfo
 
-from . import nlu, privacy
+from . import nlu, privacy, when
 from .replies import SLOT, T, fmt, options, say
 
 IST = ZoneInfo("Asia/Kolkata")
 SLOT_CUTOFF = {"morning": 10, "afternoon": 14, "evening": 18}  # latest hour to book the slot today
 MAX_CONFUSED, MAX_BAD_PINCODES = 3, 3
+ADDRESS_STEPS = ("address", "line1", "landmark")   # State.asked while an address is being collected
+INTENT = {"address_update": "address"}             # a proposal's name in nlu, where it differs
 
 
 DEFAULT_BRAND = {"allowed_actions": ["reattempt", "address_update", "prepaid", "rto"],
@@ -76,6 +78,12 @@ def open_slots(day: date, now: datetime) -> list[str]:
     return [x for x, hour in SLOT_CUTOFF.items() if day != now.date() or now.hour < hour]
 
 
+def bookable(d: dict, now: datetime) -> bool:
+    """Can this day and slot still be booked? Asked again just before every write."""
+    day = date.fromisoformat(d["day"])
+    return day in valid_days(now) and d["slot"] in open_slots(day, now)
+
+
 def open_conversation(ndr: dict, brand: dict | None = None) -> tuple[State, str]:
     brand = DEFAULT_BRAND | (brand or {})
     s = State(language=first_language(ndr), allowed=brand["allowed_actions"], languages=brand["languages"], tone=brand["tone"], support=brand["support"])
@@ -110,8 +118,8 @@ async def handle(s: State, text: str, ndr: dict, tms: Tms, llm, now: datetime) -
 
 
 async def _handle(s: State, text: str, ndr: dict, tms: Tms, llm, now: datetime) -> str:
-    today = now.date()
-    u = nlu.understand(text, today)
+    today, text = now.date(), nlu.normalise(text)
+    u = nlu.understand(text, today, s.asked in ADDRESS_STEPS or (s.stage == "confirm" and s.proposal == "address_update"))
     if u.language in s.languages: s.language = u.language
     lang = s.language
 
@@ -142,43 +150,52 @@ async def _handle(s: State, text: str, ndr: dict, tms: Tms, llm, now: datetime) 
         cancel = i & {"rto", "reattempt", "address"} == {"rto"} and s.outcome in ("reattempt", "address_update")
         if not first_slot and not cancel: return _after_close(s, u, now)
 
-    if s.stage == "confirm" and (i == {"yes"} or _reaffirms(s, u, text)): return await _execute(s, ndr, tms, now)
+    if s.stage == "confirm" and _agrees(s, u, text): return await _execute(s, ndr, tms, now)
     if s.stage == "confirm" and i == {"no"}:
         s.stage, s.asked = "open", "address" if s.proposal == "address_update" else None
         return say("ask_change", lang)
 
+    if "human" in i: return _handoff(s)
+    if s.asked in ADDRESS_STEPS and not _address_parts(s) and nlu.SAME_ADDRESS.search(text) and not nlu.doubts(text) and "address" not in i:
+        if u.day: s.draft["day"] = u.day.isoformat()
+        if u.slot: s.draft["slot"] = u.slot
+        return _slot(s, now)
     if "status" in i:
         question = await _next_question(s, ndr, tms, now)
         return question if s.stage == "confirm" else say("not_booked", lang) + " " + question
     if i & {"address", "reattempt", "prepaid", "rto"}: s.confused = 0
+    if "address" in i or "reattempt" in i: _note_time(s, u)
     if "address" in i:
-        for k in ("line1", "landmark", "pincode"):
+        if u.line1: s.draft["line1"] = nlu.merge_line1(s.draft.get("line1"), u.line1)
+        for k in ("landmark", "pincode"):
             if getattr(u, k) is not None: s.draft[k] = getattr(u, k)
-        if u.day: s.draft["day"] = u.day.isoformat()
-        if u.slot: s.draft["slot"] = u.slot
         return await _address(s, tms)
+    if s.stage == "confirm" and s.proposal == "reattempt" and "reattempt" in i: i.discard("rto")    # "vendaam, kaalai": not then, but still deliver
     if "rto" in i and "reattempt" in i:
-        s.stage = "open"
+        s.stage, s.asked = "open", "keep"
         return say("ask_keep", lang)
+    if "reattempt" in i and "prepaid" in i and "prepaid" in s.allowed: return _propose(s, "prepaid")   # the slot is asked after it
     if "reattempt" in i:
-        if u.day: s.draft["day"] = u.day.isoformat()
-        if u.slot: s.draft["slot"] = u.slot
+        # A time given halfway through an address waits until the address is done.
+        if s.asked in ADDRESS_STEPS and _address_parts(s): return await _address(s, tms)
         return _slot(s, now)
     if "prepaid" in i: return _propose(s, "prepaid")
     if "rto" in i: return _propose(s, "rto")
     if "promise" in i:
-        s.stage = "open"
+        s.stage, s.asked = "open", "keep"
         return say("no_promise", lang)
     if "abuse" in i:
         s.stage, s.outcome, s.needs_ops = "closed", "abuse", True
         return say("close_politely", lang) + _support(s)
-    if i & {"want", "yes"}:
-        if s.asked == "address": return await _address(s, tms)
-        if ndr["reason_code"] == "CUSTOMER_REFUSED" and "want" not in i: return say("ask_keep", lang)
-        return _slot(s, now)
+    if i & {"want", "yes"} and s.asked in ADDRESS_STEPS: return await _address(s, tms)
+    either_or = s.asked == "keep" or (ndr["reason_code"] == "CUSTOMER_REFUSED" and not s.asked)
+    if "want" in i or ("yes" in i and not either_or): return _slot(s, now)
 
     s.confused += 1
     if s.confused >= MAX_CONFUSED: return _handoff(s)
+    if either_or and i & {"yes", "no"}:              # "yes" does not answer "delivered, or returned?"
+        s.asked = "keep"
+        return say("ask_keep_again", lang)
     return say("redirect", lang, brand=ndr["brand"]) + " " + await _next_question(s, ndr, tms, now)
 
 
@@ -198,40 +215,54 @@ def _asks_status(s: State, u: nlu.Understanding, text: str) -> bool:
             and (not u.day or u.day.isoformat() == s.draft.get("day")) and (not u.slot or u.slot == s.draft.get("slot")))
 
 
-def _reaffirms(s: State, u: nlu.Understanding, text: str) -> bool:
-    """"Haan bhej do", "yes cancel it", "yes, tomorrow evening": a yes that repeats
-    the proposal. Any new detail makes it a change, which is read back again."""
-    if not re.match(r"\W*(?:yes|yep|yeah|ok|okay|sure|ha+n?|haanji|ji|sahi|हाँ|हां|जी|ஆம்|ஆமாம்|சரி)(?!\w)", text, re.I): return False
-    core = u.intents - {"yes", "want"}
-    if core - {s.proposal}: return False
-    if u.day and u.day.isoformat() != s.draft.get("day"): return False
-    if u.slot and u.slot != s.draft.get("slot"): return False
-    return bool(core) or ("want" in u.intents and s.proposal != "rto")
+def _agrees(s: State, u: nlu.Understanding, text: str) -> bool:
+    """A yes to what we just read back: "yes", "haan bhej do", "yes, tomorrow evening".
+    Any new detail, question or doubt is not a yes: it is read back again."""
+    if nlu.doubts(text): return False
+    sent = s.proposal == "reattempt" and u.intents == {"want"}         # "bhej do" to "shall we deliver on Tuesday?"
+    if not (nlu.agrees(text) or u.intents == {"yes"} or sent): return False
+    if u.intents - {"yes", "want", "abuse", INTENT.get(s.proposal, s.proposal)}: return False
+    if s.proposal == "rto" and "want" in u.intents: return False       # "yes, I want it"
+    new = {"day": u.day and u.day.isoformat(), "slot": u.slot, "line1": u.line1, "landmark": u.landmark, "pincode": u.pincode}
+    if any(v is not None and v != s.draft.get(k) for k, v in new.items()) or u.ruled_out: return False
+    return bool(u.day or u.slot or u.line1 or u.pincode) or not re.search(r"\d", privacy.PHONE.sub("", text))   # "yes but 2nd floor"
+
+
+def _address_parts(s: State) -> bool: return any(k in s.draft for k in ("line1", "landmark", "pincode"))
+
+
+def _note_time(s: State, u: nlu.Understanding) -> None:
+    """Keep the day and slot they gave, and forget one they have just ruled out."""
+    for day, slot in u.ruled_out:
+        if day and s.draft.get("day") == day.isoformat() and slot in (None, s.draft.get("slot")): del s.draft["day"]
+        elif not day and slot and s.draft.get("slot") == slot: del s.draft["slot"]
+    if u.day: s.draft["day"] = u.day.isoformat()
+    if u.slot: s.draft["slot"] = u.slot
 
 
 def _use_context(s: State, u: nlu.Understanding, text: str, now: datetime) -> None:
     """Read a bare answer in the light of the question we just asked."""
-    clean = text.strip(" .,।")
-    if s.asked == "landmark" and not u.line1 and not u.pincode and not u.landmark:
-        if "no" in u.intents or re.fullmatch(r"(no|none|nahi|nahin|नहीं|इल्लै|இல்லை)( hai)?", clean, re.I):
-            u.landmark = ""
-        elif not u.intents and clean: u.landmark = clean
+    clean = text.strip(" .,।!")
+    if s.asked == "slot": return _use_slot_context(s, u, clean, now)
+    if s.asked not in ADDRESS_STEPS or u.intents - {"no", "yes"}: return
+    if s.asked == "landmark" and nlu.DONT_KNOW.search(clean): u.landmark = ""
+    elif s.asked == "landmark" and re.fullmatch(r"(no|none|(?:koi )?nahin?|nahi|illa+|nothing|na|नहीं|कोई नहीं|இல்லை)( hai| है)?", clean, re.I): u.landmark = ""
+    else:
+        answer = re.sub(r"^\W*(?:yes|no|haan?|nahi|ok|हाँ|ஆம்)[\s,.]+", "", clean, flags=re.I)      # "yes, SBI bank"
+        if nlu.agrees(answer) or nlu.doubts(answer) or privacy.PHONE.search(answer) or not re.search(r"[^\W\d_]{2}", answer): return   # not an answer: ask again
+        if re.search(r"\d", answer) and "line1" not in s.draft: u.line1 = answer
+        elif s.asked == "landmark" or ("line1" in s.draft and "landmark" not in s.draft and nlu.PLACE.search(answer)): u.landmark = answer
         else: return
-        u.intents, u.confident = {"address"}, True
-    elif s.asked in ("address", "line1") and not u.intents and len(clean.split()) >= 3 and re.search(r"\d", clean):
-        u.line1, u.intents, u.confident = clean, {"address"}, True
-    elif s.asked == "slot": _use_slot_context(s, u, clean, now)
+    u.intents, u.confident = {"address"}, True
 
 
 def _use_slot_context(s: State, u: nlu.Understanding, clean: str, now: datetime) -> None:
     """"28" and "anytime" only mean something as answers to "when should we come?"."""
     days = valid_days(now)
-    number = re.fullmatch(r"(\d{1,2})(?:st|nd|rd|th)?(?: (?:ko|को))?", clean, re.I)
-    if number and not u.intents:
-        ahead = (now.date() + timedelta(i) for i in range(31))   # too far is refused later, with the days we have
-        u.day = next((d for d in ahead if d.day == int(number[1])), None)
+    if not u.intents and re.fullmatch(r"\d{1,2}", clean):
+        u.day = when.on(now.date(), int(clean))      # too far is refused later, with the days we have
         if not u.day: return
-    elif nlu.ANY.search(clean) and len(clean.split()) <= 6 and u.intents <= {"want", "reattempt"}:
+    elif nlu.ANY.search(clean) and (u.day or len(clean.split()) <= 6) and u.intents <= {"want", "reattempt"} and not u.ruled_out:
         day = u.day or (date.fromisoformat(s.draft["day"]) if "day" in s.draft else None)
         slot = u.slot or s.draft.get("slot")
         if not day: day = next(d for d in days if not slot or slot in open_slots(d, now))
@@ -270,8 +301,7 @@ def _slot(s: State, now: datetime) -> str:
     listed = ", ".join(fmt(x) for x in days)
     if "day" in d:
         day = date.fromisoformat(d["day"])
-        late = day == now.date() and d.get("slot") and now.hour >= SLOT_CUTOFF[d["slot"]]
-        if day not in days or late:
+        if day not in days or ("slot" in d and not bookable(d, now)):
             del d["day"]
             return say("bad_day", s.language, days=listed)
     if "day" in d and "slot" not in d:          # ask only for what is missing, so they see we heard the rest
@@ -315,6 +345,8 @@ def _readback(s: State) -> str:
 
 async def _execute(s: State, ndr: dict, tms: Tms, now: datetime) -> str:
     d = s.draft
+    if s.proposal not in s.allowed: return _handoff(s)                               # ops changed the brand's rules meanwhile
+    if s.proposal == "reattempt" and not bookable(d, now): return _slot(s, now)      # the "yes" came after the cut-off
     payload = {"reattempt": lambda: {"date": d["day"], "slot": d["slot"]},
                "address_update": lambda: {k: d.get(k) for k in ("line1", "landmark", "pincode")}
                }.get(s.proposal, dict)()
@@ -322,7 +354,7 @@ async def _execute(s: State, ndr: dict, tms: Tms, now: datetime) -> str:
     except TmsError: return _handoff(s)          # never claim success we do not have
     s.stage, s.outcome = "closed", s.proposal
     s.written.append(s.proposal)
-    asked_for_slot = s.proposal == "address_update" and ("day" in d or "slot" in d) and "reattempt" not in s.written
+    asked_for_slot = s.proposal in ("address_update", "prepaid") and ("day" in d or "slot" in d) and "reattempt" not in s.written
     done = say(f"done_{s.proposal}", s.language, **_values(s))
     if asked_for_slot: return done + " " + _slot(s, now)   # they gave a time along with the address
     return done + (" " + say("warm", s.language) if s.tone == "warm" and s.proposal != "rto" else "")
@@ -339,7 +371,7 @@ def _support(s: State) -> str:
 
 def _after_close(s: State, u: nlu.Understanding, now: datetime) -> str:
     """A change after a write is a human's call: couriers are penalised for double bookings."""
-    if u.intents & {"address", "reattempt", "prepaid", "rto", "no"}:
+    if u.intents & {"address", "reattempt", "prepaid", "rto", "no", "human"}:
         s.needs_ops = True
         return say("handoff", s.language) + _support(s)
     if not u.intents or u.intents & {"status", "want"}:      # a question, or unclear: say where things stand

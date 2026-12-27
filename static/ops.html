@@ -57,10 +57,15 @@
     <dt>Fix one delivery</dt><dd>Click <b>New test shipment</b> and create one. Reply under <b>Customer's phone</b>, for example "day after tomorrow evening", then "yes". The new slot appears under <b>Shipment</b>, and is saved in the TMS sandbox.</dd>
     <dt>Use your own shipment</dt><dd>Call the test hooks in the README with its AWB and your TMS key. The chat appears in the Inbox when you change <b>Pilot</b> to <b>Test runs</b>.</dd>
     <dt>Score your own chats</dt><dd>Open <b>Quality</b> and choose <b>Test your own file</b>. This only scores the file. It does not change the Inbox or the TMS.</dd>
-    <dt>Change a brand's rules</dt><dd>Open <b>Brands</b>, change a setting and save. It applies from the next message.</dd>
+    <dt>Change a brand's rules</dt><dd>Open <b>Brands</b>, change a setting and save. It applies from the next message in pilot chats and new test shipments. Chats started through the test hooks always use the settings the app ships with.</dd>
   </dl>
   <p><a href="https://github.com/1981Rupal/dellivery-ndr-rescue#what-to-do-to-see-something-update" target="_blank" rel="noopener">Read the full guide</a></p>
   <div class="end"><button class="btn main">Close</button></div>
+</form></dialog>
+<dialog id="promise-dialog"><form method="dialog">
+  <h2>Send this promise?</h2>
+  <p>Your message mentions a refund, discount or free delivery. Only the brand can promise that. Send it only if the brand has agreed. The timeline will show that you were warned.</p>
+  <div class="end"><button class="btn" value="cancel">Do not send</button><button class="btn main" value="go">Send anyway</button></div>
 </form></dialog>
 <dialog id="rto-dialog"><form method="dialog">
   <h2>Return this order?</h2>

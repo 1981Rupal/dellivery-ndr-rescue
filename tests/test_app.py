@@ -34,6 +34,8 @@ class Rig:
     async def start(self, awb="A0", key="k"):
         r = await self.web.post("/api/eval/conversations", json={"awb": awb, "tms_api_key": key}); assert r.status_code == 200, r.text
         return r.json()["conversation_id"], r.json()["messages"]
+    async def demo(self, i=0, **kw):                      # as "New test shipment" in the console does
+        return (await self.svc.start(ndr(i, **kw), "k", "demo"))[0]
     async def say(self, cid, text):
         r = await self.web.post(f"/api/eval/conversations/{cid}/messages", json={"text": text}); assert r.status_code == 200, r.text
         return [m["text"] for m in r.json()["messages"]]
@@ -82,7 +84,7 @@ def test_stop_blocks_every_later_message():
 def test_human_takeover_silences_the_bot():
     async def go():
         rig = Rig([ndr()])
-        cid, _ = await rig.start()
+        cid = await rig.demo()
         p = f"/api/ops/conversations/{cid}"
         assert (await rig.web.post(p + "/messages", json={"text": "hi"}, auth=A)).status_code == 409
         await rig.web.post(p + "/takeover", json={"human": True}, auth=A)
@@ -396,7 +398,7 @@ def test_silence_after_a_saved_change_keeps_the_rescue(monkeypatch):
 
 def test_brand_settings_saved_in_the_console_apply_to_the_next_message():
     async def go():
-        rig = Rig([ndr()]); cid, _ = await rig.start()
+        rig = Rig([ndr()]); cid = await rig.demo()
         b = {"name": "Plum", "tone": "warm", "allowed_actions": ["reattempt"], "languages": ["en"], "support": "1800 000 000"}
         assert (await rig.web.post("/api/ops/brands", json=b)).status_code == 401
         for bad in ({"allowed_actions": []}, {"tone": "rude"}, {"languages": ["fr"]}, {"support": "<b>x</b>"}):
@@ -443,3 +445,97 @@ def test_quality_page_runs_samples_and_uploads():
                     '{"customer_turns":["x"],"gold":{"action":"reattempt"}}', '{"customer_turns":[],"gold":{"action":"rto"}}'):
             x = await post(bad); assert x.status_code == 422 and x.json()["detail"], bad
     asyncio.run(go())
+
+def test_a_console_visitor_cannot_change_a_test_hook_chat():
+    async def go():
+        rig = Rig([ndr()]); cid, _ = await rig.start()
+        rig.svc.save_brand("Plum", {"allowed_actions": ["rto"], "languages": ["ta"], "tone": "warm", "support": "x"})
+        await rig.svc.takeover(cid, True)
+        assert "evening" in (await rig.say(cid, f"{bookable()} evening"))[0]
+        assert (await rig.say(cid, "yes"))[0].startswith("Done") and len(rig.tms.applied) == 1
+        demo = await rig.demo()
+        ids = {x["id"]: x for x in (await rig.web.get("/api/ops/conversations?channel=eval", auth=A)).json()["items"]}
+        assert ids.keys() == {cid, demo} and ids[demo]["language"] == "ta"       # both are test runs; the demo uses the saved settings
+    asyncio.run(go())
+
+@pytest.mark.parametrize("reached", [False, True])
+@pytest.mark.parametrize("first, then", [("reattempt", "rto"), ("rto", "reattempt")])
+def test_the_latest_decision_cancels_an_unfinished_opposite_one(monkeypatch, first, then, reached):
+    real = TmsClient.write
+    async def no_answer(self, *a):
+        if reached: await real(self, *a)
+        raise service.TmsError("timed out")
+    async def go():
+        rig = Rig([ndr()]); cid = await rig.demo()
+        await rig.say(cid, f"{bookable()} evening" if first == "reattempt" else "cancel the order")
+        with monkeypatch.context() as m:
+            m.setattr(TmsClient, "write", no_answer); await rig.say(cid, "yes")
+        payload = {"date": agent.valid_days(datetime.now(agent.IST))[-1].isoformat(), "slot": "evening"} if then == "reattempt" else {}
+        r = await rig.web.post(f"/api/ops/conversations/{cid}/action", json={"action": then} | payload, auth=A)
+        for _ in range(2): await rig.svc.retry_pending()
+        c, applied = rig.svc.store.get(cid), [a[1] for a in rig.tms.applied]
+        if first == "rto" and reached:                    # it is already on its way back: booking is refused, and we learn why
+            assert r.status_code == 502 and applied == ["rto"] and c["outcome"] == "rto"
+        else:
+            assert r.status_code == 200 and applied == [first] * reached + [then] and c["outcome"] == then
+            assert c["needs_ops"] == reached              # only then is there something to check
+    asyncio.run(go())
+
+def test_a_late_retry_does_not_book_a_slot_that_has_passed(monkeypatch):
+    async def down(self, *a): raise service.TmsError("timed out")
+    async def go():
+        rig = Rig([ndr()]); cid = await rig.demo(); await rig.say(cid, f"{bookable()} evening")
+        with monkeypatch.context() as m: m.setattr(TmsClient, "write", down); await rig.say(cid, "yes")
+        monkeypatch.setattr(agent, "bookable", lambda *a: False)
+        await rig.svc.retry_pending()
+        assert not rig.tms.applied and rig.svc.store.get(cid)["needs_ops"]
+    asyncio.run(go())
+
+def test_no_blind_booking_when_the_shipment_cannot_be_read(monkeypatch):
+    async def down(self, awb): raise service.TmsError("timed out")
+    async def go():
+        rig = Rig([ndr()]); cid = await rig.demo(); await rig.say(cid, f"{bookable()} evening")
+        with monkeypatch.context() as m:
+            m.setattr(TmsClient, "shipment", down)
+            assert "support team" in (await rig.say(cid, "yes"))[0] and not rig.tms.applied
+        for _ in range(2): await rig.svc.retry_pending()  # reads first, then books, once
+        assert [a[1] for a in rig.tms.applied] == ["reattempt"] and rig.svc.store.get(cid)["outcome"] == "reattempt"
+    asyncio.run(go())
+
+def test_ops_must_confirm_a_message_that_sounds_like_a_promise():
+    async def go():
+        rig = Rig([ndr()]); cid = await rig.demo(); await rig.svc.takeover(cid, True)
+        post = lambda **b: rig.web.post(f"/api/ops/conversations/{cid}/messages", json={"text": "We will refund you 50%"} | b, auth=A)
+        assert [(await post()).status_code, (await post(sure=True)).status_code] == [428, 200]
+        assert [e["data"].get("promise") for e in rig.svc.store.timeline(cid) if e["kind"] == "ops"] == [True]
+    asyncio.run(go())
+
+def test_numbers_count_every_message_and_handled_chats(monkeypatch):
+    monkeypatch.setattr(config, "MESSAGE_INR", 1.0)
+    async def go():
+        rig = Rig([ndr(i) for i in range(2)])
+        failed = datetime.now(agent.IST) - timedelta(minutes=20)
+        one, _ = await rig.svc.start(ndr(0) | {"attempted_at": failed.isoformat()}, "k", "pilot")
+        two, _ = await rig.svc.start(ndr(1), "k", "pilot")                   # no failure time: left out of that median
+        for t in (f"{bookable()} evening", "yes"): await rig.svc.receive(one, t)
+        await rig.svc.receive(two, "talk to a human")
+        assert rig.svc.metrics()["resolved"] == 1
+        await rig.svc.ops_action(two, "resolve", {})
+        m = rig.svc.metrics()
+        assert (m["resolved"], m["rescued"], m["inr_per_rescue"], m["median_minutes_to_contact"]) == (2, 1, 5.0, 20.0)   # 3 + 2 messages
+    asyncio.run(go())
+
+def test_waiting_for_the_shared_limit_is_bounded():
+    from app.tms.transport import RateLimiter, Transport
+    clock, slept, calls = [0.0], [], []
+    async def sleep(s): slept.append(s); clock[0] += s
+    async def go(age, window=60):
+        clock[0], store = 100.0, Store("sqlite://")
+        limiter = RateLimiter(store, "t", 1, window, lambda: clock[0], sleep)
+        await limiter.acquire(); clock[0] += age
+        t = Transport(httpx.AsyncClient(transport=httpx.MockTransport(lambda r: calls.append(1) or httpx.Response(200)), base_url="http://tms"), limiter,
+                      sleep=sleep, clock=lambda: clock[0])
+        return await t.request("POST", "/x", idempotency_key="k")
+    asyncio.run(go(1)); assert len(calls) == 1 and 58 < slept[0] < 60            # a used-up minute is worth waiting for
+    with pytest.raises(agent.TmsError) as e: asyncio.run(go(1, window=120))
+    assert e.value.status is None and len(calls) == 1 and len(slept) == 1        # too long: nothing sent, retried later

@@ -44,7 +44,8 @@ flowchart LR
 | [app/main.py](app/main.py) | Routes, sign-in, test hooks |
 | [app/service.py](app/service.py) | Joins the agent, TMS and database. Write-backs, takeover, reminders, polling, metrics |
 | [app/agent.py](app/agent.py) | Decides the next step. Knows nothing about HTTP or the database |
-| [app/nlu.py](app/nlu.py) | Finds the intent, day, slot and address in four languages |
+| [app/nlu.py](app/nlu.py) | Finds the intent, address, yes or no, in four languages |
+| [app/when.py](app/when.py) | Finds the day and slot, and any time the customer has ruled out |
 | [app/replies.py](app/replies.py) | Every sentence a customer can receive |
 | [app/llm.py](app/llm.py), [app/privacy.py](app/privacy.py) | Optional AI fallback, and the masking in front of it |
 | [app/tms/](app/tms) | The only code that calls the TMS |
@@ -69,7 +70,7 @@ stateDiagram-v2
   closed --> open: address or payment fixed, slot still needed
   closed --> confirm: customer cancels after booking
 ```
-Moving a slot that is already booked goes to ops, because the TMS would add a second booking.
+The slot is checked again at the moment of the "yes", because it may have closed since the read-back. Moving a slot that is already booked goes to ops, because the TMS would add a second booking.
 
 ## Never booking twice
 The TMS fails at random, sometimes after it has already saved the change. Testing showed three things:
@@ -77,7 +78,7 @@ The TMS fails at random, sometimes after it has already saved the change. Testin
 - A **new** key books again.
 - Conflicting changes are accepted, such as a re-attempt after a return.
 
-So there are four guards:
+So there are five guards:
 
 | Guard | Stops |
 |---|---|
@@ -85,6 +86,9 @@ So there are four guards:
 | A key calculated from the change itself | A retry counting as a new booking, even after a crash |
 | Reading the shipment before a first booking or return | A repeat of something booked by ops elsewhere, or before our database was lost |
 | Retrying later in the background with the same key | A booking left half done |
+| The latest decision wins: a new choice cancels an unfinished one that contradicts it | A late retry booking a courier after the customer chose a return |
+
+If the shipment cannot be read before a first booking, nothing is sent. The change is saved, and the background retry reads the shipment first. That retry also stops, and tells ops, if the slot has passed or the shipment has changed.
 
 ```mermaid
 sequenceDiagram
@@ -105,7 +109,7 @@ sequenceDiagram
   A->>D: Mark as done
   A->>C: Ho gaya
 ```
-Attempts stop after about 25 seconds, so the customer is not left waiting. They are told that a person will follow up, never "done". The schedule tries again later, and the customer is told if it works.
+For each TMS request, attempts stop after about 25 seconds, plus at most 90 seconds of waiting for a place under the rate limit, which clears within a minute. If that fails, the customer is told that a person will follow up, never "done". The schedule tries again later, and the customer is told if it works.
 
 ## Data model
 ```mermaid
@@ -114,7 +118,7 @@ erDiagram
   conversations ||--o{ writes : "makes"
   conversations {
     string id PK "random, also the chat link"
-    string channel "pilot or eval"
+    string channel "pilot, demo or eval"
     string tenant "hash of the TMS key"
     string awb
     string ndr_id
@@ -139,7 +143,7 @@ erDiagram
     string ndr_id
     string action "unique with tenant and ndr_id"
     json payload
-    string status "pending, done or rejected"
+    string status "pending, done, rejected or superseded"
   }
   brands {
     string name PK
@@ -162,14 +166,15 @@ erDiagram
 ```
 - **`events` is only ever added to.** It is the chat history and the audit trail in one.
 - **The shipment panel** is the first report plus every change the TMS has accepted since.
-- **Test chats** use the caller's TMS key, stored with the conversation so it survives a restart. They are left out of the numbers.
+- **Channels:** `pilot` is polled shipments, `demo` is New test shipment, and `eval` is the test hooks. Only `pilot` counts in the numbers. An `eval` chat ignores brand settings and takeover, so a visitor to the shared console cannot break an automated test.
+- **Test chats** use the caller's TMS key, stored with the conversation so it survives a restart.
 
 ## When things go wrong
 | Problem | What happens |
 |---|---|
 | TMS returns 429 or 500, or times out | Up to 6 attempts with growing waits, and the same key each time |
 | Many chats at once | One shared limit of 30 requests a minute per TMS key, kept in the database |
-| The app crashes while handling a chat | The lock expires after 2 minutes and the next message carries on |
+| The app crashes while handling a chat | The lock expires after 4 minutes and the next message carries on |
 | The webhook and the poll bring the same shipment | A lock makes sure the customer is contacted once |
 | The AI is slow, fails or is not set up | The agent asks again, then hands over |
 | A shipment has missing fields or a new brand or reason | Gaps are filled with safe defaults and the chat still starts |
@@ -178,6 +183,7 @@ erDiagram
 - **Before AI:** names, phones, addresses and pincodes are masked. They are kept out of our logs too. The database holds them, because the desk needs them.
 - **STOP** is matched by rules before anything else, and also blocks ops from writing. Pilot customers are blocked by phone number, stored as a hash. Test chats are blocked per shipment, because every generated sandbox shipment has the same phone number.
 - **No promises:** replies are fixed text, so neither a clever message nor a wrong AI answer can produce a discount.
+- **Ops are warned too:** a message that mentions a refund, discount or free delivery needs a second click, and the timeline records it.
 - **Access:** the console needs a password and hides phone numbers until asked. The scheduled job needs a secret.
 
 ## Trade-offs
@@ -196,6 +202,6 @@ erDiagram
 1. **Connect WhatsApp Business.** The agent takes text in and gives text out, so only the channel changes.
 2. **Register the TMS webhook,** so customers are contacted in minutes. Polling stays, to catch missed events.
 3. **Run the AI fallback on real, unscripted messages** and measure it before relying on it.
-4. **Give each ops user a login,** so the timeline shows who acted. Today they share one password.
+4. **Give each ops user a login,** and limit sign-in attempts. Today they share one password.
 5. **Encrypt stored TMS keys, and delete personal data** after an agreed period.
 6. **Keep a hold-out group,** to prove that returns fall because of the agent.

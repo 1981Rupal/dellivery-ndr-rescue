@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 
 from . import config
 from .agent import TmsError
-from .service import RESCUED, Service
+from .service import RESCUED, TESTS, Service, Unsure
 from .store import Store, brands as B, conversations as C, events as E
 
 logging.basicConfig(level=logging.INFO)
@@ -76,6 +76,7 @@ def ops(request: Request, cred: HTTPBasicCredentials | None = Depends(HTTPBasic(
 
 
 class Text(BaseModel): text: str = Field(min_length=1, max_length=2000)
+class OpsText(Text): sure: bool = False      # a second click, when the text sounds like a promise
 class EvalStart(BaseModel): awb: str; tms_api_key: str
 class Login(BaseModel): password: str = Field(max_length=200)
 class Sandbox(BaseModel):
@@ -114,7 +115,7 @@ async def eval_start(b: EvalStart, s: Service = Depends(svc)):
 
 @app.post("/api/eval/conversations/{cid}/messages", dependencies=[Depends(hooks)])
 async def eval_message(cid: str, b: Text, s: Service = Depends(svc)):
-    if found(s, cid)["channel"] != "eval": raise HTTPException(404)
+    if found(s, cid)["channel"] not in TESTS: raise HTTPException(404)
     return {"messages": [{"text": t} for t in await s.receive(cid, b.text)]}
 
 
@@ -193,7 +194,7 @@ async def metrics(s: Service = Depends(svc)): return s.metrics()
 @app.get("/api/ops/conversations", dependencies=[Depends(ops)])
 async def listing(s: Service = Depends(svc), channel: str = "pilot", status: str = "", reason: str = "",
                   brand: str = "", language: str = "", q: str = "", offset: int = 0):
-    cond = [C.c.channel == channel]
+    cond = [C.c.channel.in_(TESTS) if channel == "eval" else C.c.channel == channel]
     if status == "needs_ops": cond.append(C.c.needs_ops)
     elif status == "human": cond.append(C.c.mode == "human")
     elif status == "open": cond.append(C.c.stage != "closed")
@@ -220,7 +221,7 @@ async def sandbox(b: Sandbox, s: Service = Depends(svc)):
     try: ndr = await s.client(config.TMS_API_KEY).create_test_ndr(b.reason, b.language)
     except TmsError as e: raise HTTPException(502, f"TMS: {e}")
     if not ndr: raise HTTPException(502, "The TMS did not return the new shipment")
-    cid, _ = await s.start(ndr, config.TMS_API_KEY, "eval")
+    cid, _ = await s.start(ndr, config.TMS_API_KEY, "demo")
     return {"id": cid}
 
 @app.get("/api/ops/conversations/{cid}", dependencies=[Depends(ops)])
@@ -270,9 +271,10 @@ async def evals_upload(request: Request, s: Service = Depends(svc)):
     except ValueError as e: raise HTTPException(422, str(e))
 
 @app.post("/api/ops/conversations/{cid}/messages", dependencies=[Depends(ops)])
-async def ops_message(cid: str, b: Text, s: Service = Depends(svc)):
+async def ops_message(cid: str, b: OpsText, s: Service = Depends(svc)):
     found(s, cid)
-    try: await s.ops_message(cid, b.text)
+    try: await s.ops_message(cid, b.text, b.sure)
+    except Unsure as e: raise HTTPException(428, str(e))
     except PermissionError as e: raise HTTPException(409, str(e))
     return {"ok": True}
 
