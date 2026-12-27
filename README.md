@@ -2,13 +2,13 @@
 
 When a cash-on-delivery parcel cannot be delivered, someone has to reach the customer before it is sent back. Each return costs the brand ₹150 to ₹200. This agent messages the customer, agrees a fix in English, Hinglish, Hindi or Tamil, and saves it to Dellivery's TMS. The ops desk sees every chat and can take over at any time.
 
-**[Open the live app](https://dellivery-ndr-rescue-pi-six.vercel.app)** · [Watch the demo](https://github.com/1981Rupal/dellivery-ndr-rescue/blob/main/docs/demo.mp4) · [Architecture](ARCHITECTURE.md) · [Discovery note](docs/discovery.md)
+**[Open the live app](https://dellivery-ndr-rescue-pi-six.vercel.app)** · [Watch the demo](https://dellivery-ndr-rescue-pi-six.vercel.app/demo.mp4) · [Architecture](ARCHITECTURE.md) · [Discovery note](docs/discovery.md)
 
 ![The ops console. A customer writes in Hinglish, corrects their address and books a new slot. The shipment panel shows the new address and the old one.](docs/images/console.jpg)
 <sub>All data in these pictures is TMS sandbox data, with test replies typed by us.</sub>
 
 ## Demo video, 5 minutes
-[Watch it here](https://github.com/1981Rupal/dellivery-ndr-rescue/blob/main/docs/demo.mp4), with captions. It was recorded on a local copy of this app, with test data and scripted replies.
+[Watch it here](https://dellivery-ndr-rescue-pi-six.vercel.app/demo.mp4), with captions. It was recorded on a local copy of this app, with test data and scripted replies.
 
 | Time | What it shows | Time | What it shows |
 |---|---|---|---|
