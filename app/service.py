@@ -105,6 +105,8 @@ class Service:
             if conv["mode"] == "human" and conv["channel"] != "eval" and not stop: return []
             rules = self.brand(conv["brand"], conv["channel"])   # a change in the console applies from the next message
             s.allowed, s.languages, s.tone, s.support = (rules[k] for k in ("allowed_actions", "languages", "tone", "support"))
+            if s.outcome == "no_reply" and not conv["resolved_at"]:      # a late answer, and the desk has not dealt with it
+                s.stage, s.outcome, s.needs_ops = "open", None, False
             calls, port = s.llm_calls, Port(self, conv)
             replies = await agent.handle(s, text, conv["ndr"], port, self.llm, datetime.now(IST))
             s.needs_ops |= port.check
@@ -118,7 +120,7 @@ class Service:
         v = dict(state=asdict(s), stage=s.stage, outcome=s.outcome, language=s.language, needs_ops=s.needs_ops)
         done = handled or s.outcome not in ("handoff", "no_reply", "abuse")      # those three wait for a person
         if s.stage == "closed" and done and not conv["resolved_at"]: v["resolved_at"] = ts()
-        if s.outcome != conv["outcome"]: self.store.event(conv["id"], "outcome", outcome=s.outcome, needs_ops=s.needs_ops)
+        if s.outcome and s.outcome != conv["outcome"]: self.store.event(conv["id"], "outcome", outcome=s.outcome, needs_ops=s.needs_ops)
         self.store.update(conv["id"], **v)
 
     # ---- opt-out ----

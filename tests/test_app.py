@@ -577,3 +577,32 @@ def test_the_desk_cannot_change_a_test_hook_chat():
         await rig.say(cid, f"{bookable()} evening"); await rig.say(cid, "yes")
         assert len(rig.tms.applied) == 1
     asyncio.run(go())
+
+@pytest.mark.parametrize("before, late, want", [
+    ([], [f"{bookable()} evening", "yes"], ["reattempt"]),
+    ([f"{bookable()} evening"], ["yes"], []),                    # an old question is read back again first
+    ([f"{bookable()} evening"], ["yes", "yes"], ["reattempt"]),
+    ([], ["I want a person to call me"], []), ([], ["STOP"], ["opt_out"]),
+])
+def test_a_reply_after_the_reminder_reopens_the_chat(monkeypatch, before, late, want):
+    async def go():
+        rig = Rig([ndr()]); cid, _ = await rig.start(); store = rig.svc.store
+        for t in before: await rig.say(cid, t)
+        monkeypatch.setattr(config, "REMINDER_MINUTES", -1)
+        for _ in range(2): await rig.svc.remind_due()
+        assert store.get(cid)["outcome"] == "no_reply" and store.get(cid)["needs_ops"]
+        for t in late: await rig.say(cid, t)
+        conv = store.get(cid)
+        assert [e["data"]["action"] for e in store.timeline(cid) if e["kind"] == "tms_ok"] == want
+        assert conv["needs_ops"] == ("person" in late[0]) and bool(conv["resolved_at"]) == bool(want)
+    asyncio.run(go())
+
+def test_a_reply_after_the_desk_resolved_it_goes_to_the_desk(monkeypatch):
+    async def go():
+        rig = Rig([ndr()]); cid = await rig.demo()
+        monkeypatch.setattr(config, "REMINDER_MINUTES", -1)
+        for _ in range(2): await rig.svc.remind_due()
+        await rig.svc.ops_action(cid, "resolve", {})
+        await rig.svc.receive(cid, f"{bookable()} evening"); await rig.svc.receive(cid, "yes")
+        assert not rig.tms.applied and rig.svc.store.get(cid)["needs_ops"]
+    asyncio.run(go())

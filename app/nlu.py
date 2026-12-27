@@ -43,6 +43,9 @@ ABUSE = rx(r"useless|idiots?|stupid|worst (?:company|people)|go to hell|bloody|f
            r"बेकार|परेशान मत|पागल|बकवास|कमीन|कुत्त|चोर|हरामी|பயனற்ற|தொல்லை|முட்டாள்|மோசமான")
 CHEAT = rx(r"scam(?:mers)?|fraud|cheat(?:er)?s?")                     # an insult, unless they are asking
 ASKING = re.compile(r"\?|^\W*(?:is|are|kya) ", re.I)
+CALL_ME = rx(r"\b(?:want|need|get) (?:an? )?(?:human|person|agent|someone|somebody)\b|\bcall me\b|\bgive me a call\b|\b(?:mujhe|muje) (?:call|phone)|yaarachum (?:call|phone)",
+             r"मुझे (?:कॉल|फोन|फ़ोन)|யாராவது (?:கால்|போன்|ஃபோன்)")
+NOT_NOW = rx(r"\b(?:don'?t|dont|do not|not|no|never|stop|mat|nahi|band|before|when|once|after|if|reach\w*|pahunch\w*|pehle|vendaam)\b", r"मत|नहीं|पहले|வேண்டாம்|பண்ணாத")    # "don't call me", "call me when you reach"
 HUMAN = rx(r"(?:talk|speak|connect|transfer)(?: me)? (?:to|with) (?:\w+ ){0,2}?(?:human|person|agent|someone|representative|executive|manager|support|team)|customer (?:care|support|service)|real person|"
            r"(?:kisi|insaan|aadmi|agent|manager|executive)(?: \w+)? se baat",
            r"(?:इंसान|किसी|एजेंट|मैनेजर|आदमी)(?: \S+)? से बात|कस्टमर केयर|கஸ்டமர் கேர்|(?:மனித|ஆளிட|யாரிட|ஏஜென்ட்)\S* பேச")
@@ -265,7 +268,7 @@ def understand(text: str, today: date, expecting_address: bool = False) -> Under
     if "address" not in u.intents and (u.day or u.slot or (u.ruled_out and not u.intents)): u.intents.add("reattempt")
     if PROMISE.search(text): u.intents.add("promise")
     if ABUSE.search(text) or (CHEAT.search(text) and not ASKING.search(text)): u.intents.add("abuse")
-    if HUMAN.search(text): u.intents.add("human")
+    if HUMAN.search(text) or (CALL_ME.search(text) and not NOT_NOW.search(text) and not u.intents - {"want", "yes"}): u.intents.add("human")
     if agrees(text) and not u.intents - {"abuse"}: u.intents.add("yes")
     if not u.intents and NO.search(text): u.intents.add("no")
     if WANT.search(wish) and not u.intents & {"rto", "address"}: u.intents.add("want")

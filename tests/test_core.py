@@ -270,3 +270,11 @@ def test_a_yes_counts_only_when_the_rest_is_harmless(first, answer, saved):
 ])
 def test_findings_of_the_second_review(turns, want):
     assert chat(*turns)[1].writes == want
+
+@pytest.mark.parametrize("text, person", [
+    ("I want a person to call me", True), ("please call me", True), ("mujhe call karo", True), ("मुझे कॉल करो", True), ("யாராவது கால் பண்ணுங்க", True),
+    ("don't call me", False), ("mujhe call mat karo", False), ("call me when you reach", False), ("ask the driver to call me, tomorrow evening", False),
+    ("another person will collect it tomorrow evening", False), ("I want it tomorrow", False), ("I need one more day", False),
+])
+def test_asking_for_a_call_reaches_a_person(text, person):
+    assert ("human" in nlu.understand(text, NOW.date()).intents) == person
