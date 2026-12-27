@@ -85,9 +85,8 @@ def open_slots(day: date, now: datetime) -> list[str]:
 
 
 def free_days(s: State, now: datetime) -> list[date]:
-    """The days to offer: not one they already ruled out, unless nothing else is left."""
-    days = valid_days(now)
-    return [d for d in days if d.isoformat() not in s.ruled_out] or days
+    """The days to offer: not one they already ruled out."""
+    return [d for d in valid_days(now) if d.isoformat() not in s.ruled_out]
 
 
 def bookable(d: dict, now: datetime) -> bool:
@@ -126,6 +125,8 @@ def remind(s: State, ndr: dict) -> str | None:
 async def handle(s: State, text: str, ndr: dict, tms: Tms, llm, now: datetime) -> list[str]:
     if s.outcome == "opt_out": return []
     reply = await _handle(s, text, ndr, tms, llm, now.astimezone(IST))
+    # "I'll pay online if you give 10% off": say no before going on, or a later yes looks like a deal.
+    if s.stage != "closed" and nlu.PROMISE.search(nlu.normalise(text)) and reply != say("no_promise", s.language): reply = say("no_offer", s.language) + " " + reply
     s.last_agent = reply
     return [reply]
 
@@ -136,6 +137,10 @@ async def _handle(s: State, text: str, ndr: dict, tms: Tms, llm, now: datetime) 
     if u.language in s.languages: s.language = u.language
     lang = s.language
 
+    if nlu.OTHER_DAY.search(text) and not u.day and u.intents <= {"yes", "no", "want", "reattempt"} and s.asked not in ADDRESS_STEPS \
+            and (s.stage != "confirm" or s.proposal == "reattempt"):
+        if s.stage != "closed" and "day" in s.draft and not u.ruled_out: u.ruled_out = [(date.fromisoformat(s.draft["day"]), None)]
+        u.intents, u.confident = {"reattempt"}, True
     # "Not tomorrow" holds for the whole chat, until they name that day themselves.
     said = s.ruled_out + [d.isoformat() for d, slot in u.ruled_out if d and not slot]
     s.ruled_out = sorted({*said} - {u.day.isoformat() if u.day else ""})
@@ -285,14 +290,15 @@ def _use_context(s: State, u: nlu.Understanding, text: str, now: datetime) -> No
 
 def _use_slot_context(s: State, u: nlu.Understanding, clean: str, now: datetime) -> None:
     """"28" and "anytime" only mean something as answers to "when should we come?"."""
-    days = free_days(s, now)
+    days = free_days(s, now) or valid_days(now)
     if not u.intents and re.fullmatch(r"\d{1,2}", clean):
         u.day = when.on(now.date(), int(clean))      # too far is refused later, with the days we have
         if not u.day: return
     elif nlu.ANY.search(clean) and (u.day or len(clean.split()) <= 6) and u.intents <= {"want", "reattempt"} and not u.ruled_out:
         day = u.day or (date.fromisoformat(s.draft["day"]) if "day" in s.draft else None)
         slot = u.slot or s.draft.get("slot")
-        if not day: day = next(d for d in days if not slot or slot in open_slots(d, now))
+        if not day: day = next((d for d in days if not slot or slot in open_slots(d, now)), None)
+        if not day: return
         u.day = day
         if not slot: u.slot = next(iter(open_slots(day, now)), None)
     else: return
@@ -326,18 +332,24 @@ def _slot(s: State, now: datetime) -> str:
     d, days = s.draft, valid_days(now)
     s.stage, s.asked = "open", "slot"
     offer = free_days(s, now)
+    if not offer and "day" not in d: return _handoff(s)      # no day we have suits them: a person arranges it
     listed = ", ".join(fmt(x) for x in offer)
     if "day" in d:
         day = date.fromisoformat(d["day"])
         if day not in days or ("slot" in d and not bookable(d, now)):
             del d["day"]
+            if not offer: return _handoff(s)
             return say("bad_day", s.language, days=listed)
     if "day" in d and "slot" not in d:          # ask only for what is missing, so they see we heard the rest
         left = open_slots(day, now)
         if len(left) > 1: return say("ask_time", s.language, day=fmt(day), slots=options(left, s.language))
         d["slot"] = left[0]                      # one choice left today: read it back
     if "slot" in d and "day" not in d:
-        listed = ", ".join(fmt(x) for x in offer if d["slot"] in open_slots(x, now))
+        fits = [x for x in offer if d["slot"] in open_slots(x, now)]
+        if not fits:                             # only today is left, and that slot is over
+            del d["slot"]
+            return say("bad_day", s.language, days=listed)
+        listed = ", ".join(map(fmt, fits))
         text = say("ask_day", s.language, slot=SLOT[d["slot"]][s.language], days=listed)
         return text[0].upper() + text[1:]
     if "day" not in d: return say("ask_slot", s.language, days=listed)

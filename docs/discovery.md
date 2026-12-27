@@ -52,7 +52,7 @@ The 2,000 sample events: not reachable 38%, address issue 23%, future delivery 1
 |---|---|
 | Double booking after a lost TMS response | Same idempotency key on each retry, plus one write per NDR and action enforced by our database |
 | Our database is lost, or ops booked outside the agent | Before a first booking or return, read the shipment: the same booking counts as done, a different one goes to ops |
-| Wrong slot understood ("kal" is yesterday or tomorrow; "not tomorrow") | A time they rule out is not booked; the date is read back and nothing is written without a "yes" |
+| Wrong slot understood ("kal" is yesterday or tomorrow; "not tomorrow") | A day they rule out is not offered again ("away until Tuesday" rules out every day up to it); the date is read back and nothing is written without a "yes" |
 | Model invents a promise | The model only classifies; every customer sentence is fixed text |
 | PII reaches the LLM | Rules run first; the fallback gets a masked message only |
 | TMS down for long | Customer is told a person will follow up, never "done"; the write is retried |

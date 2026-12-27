@@ -57,7 +57,7 @@ The live console is a shared demo on sandbox data. The pilot customers' replies 
 
 **Known limits**
 - The call rings on the customer's chat page while it is open. Dialling a real number needs a phone provider account.
-- Tamil is recorded, so it plays on any device. A speech recogniser checked every recording, but no Tamil speaker has checked the Tamil wording yet.
+- Tamil is recorded, so it plays on any device. A speech recogniser matched the recordings 95% on average (lowest 84%), but no Tamil speaker has checked the Tamil wording yet.
 - English and Hindi use the voice of the customer's browser. If the device has none, the page says so and shows the same words and keys to read.
 - The chat is a WhatsApp-style web page, not WhatsApp itself.
 - The AI fallback is built and tested with a stand-in, but has not run with a real key. Without a key, the agent asks again and then hands over.
@@ -131,7 +131,7 @@ Every setting is explained in [.env.example](.env.example).
 ### Tests
 | Command | What it checks |
 |---|---|
-| `python -m pytest` | 308 tests: conversations, and end to end against a fake TMS that fails and loses replies |
+| `python -m pytest` | 324 tests: conversations, and end to end against a fake TMS that fails and loses replies |
 | `python -m evals.run` | The 300 sample conversations and four safety rules |
 | `python scripts/smoke.py [app url]` | 8 customers through a running app, with each result checked in the real TMS sandbox |
 

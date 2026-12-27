@@ -111,6 +111,9 @@ T: dict[str, dict[str, str]] = {
   "hinglish": "Ho gaya. Delivery cancel hai aur order seller ko wapas jayega. Dhanyavaad.",
   "hi": "हो गया। डिलीवरी रद्द है और ऑर्डर विक्रेता को वापस जाएगा। धन्यवाद।",
   "ta": "முடிந்தது. டெலிவரி ரத்து செய்யப்பட்டது, ஆர்டர் விற்பனையாளருக்குத் திரும்பும். நன்றி."},
+ "no_offer": {
+  "en": "I am not able to offer that.", "hinglish": "Yeh main offer nahi kar sakta.",
+  "hi": "यह देना मेरे लिए संभव नहीं है।", "ta": "அதை என்னால் வழங்க முடியாது."},
  "no_promise": {
   "en": "I am not able to offer that. I can deliver the order again or return it to the seller. Which would you like?",
   "hinglish": "Yeh main offer nahi kar sakta. Main order dobara deliver karwa sakta hoon ya seller ko wapas bhej sakta hoon. Aap kya chahenge?",

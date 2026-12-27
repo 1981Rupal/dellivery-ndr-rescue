@@ -309,3 +309,31 @@ def test_a_late_yes_gets_the_same_question_again(before):
     for _ in range(2): agent.remind(s, NDR)
     s.stage, s.outcome, s.needs_ops = "open", None, False                 # as the service does when a late answer comes
     assert asyncio.run(agent.handle(s, "yes", NDR, tms, None, NOW)) == out[0] and not tms.writes
+
+# ---- findings of the third review ----
+@pytest.mark.parametrize("first, no, other", [("tomorrow evening", "no", "some other day"), ("tomorrow evening", "that day doesn't work", ""), ("kal shaam", "nahi", "koi aur din"),
+    ("कल शाम", "नहीं", "कोई और दिन"), ("நாளை மாலை", "இல்லை", "வேறு நாள்")])
+def test_another_day_drops_the_day_we_talked_about(first, no, other):
+    out = chat(first, no, *filter(None, [other]))[2]; out = [r for r, in out]
+    assert "29 Dec" in out[0] and "29 Dec" not in out[-1] and "30 Dec" in out[-1]
+    assert nlu.detect_language("koi aur din") == "hinglish"
+
+@pytest.mark.parametrize("text", ["I am away until Wednesday", "Wednesday tak bahar hu", "मैं बुधवार तक बाहर हूँ", "புதன்கிழமை வரை வெளியூரில் இருக்கிறேன்"])
+def test_away_until_a_day_rules_out_every_day_before_it(text):
+    out = chat(text)[2][-1][0]
+    assert "31 Dec" in out and not any(d in out for d in ("28 Dec", "29 Dec", "30 Dec"))
+
+def test_no_day_left_goes_to_a_person():
+    s, tms, _ = chat("I am away until 9 January")
+    assert (s.outcome, s.needs_ops, tms.writes) == ("handoff", True, [])
+
+@pytest.mark.parametrize("text, refusal", [("I'll pay online if you give 10% discount", "not able to offer"), ("online pay karunga to discount milega?", "offer nahi"),
+    ("छूट दो तो ऑनलाइन भुगतान करूँगा", "संभव नहीं"), ("தள்ளுபடி கொடுத்தால் ஆன்லைனில் பணம் செலுத்துகிறேன்", "வழங்க முடியாது"), ("Give me a discount and send it tomorrow evening", "not able to offer")])
+def test_a_discount_inside_another_request_is_refused_aloud(text, refusal):
+    s, tms, out = chat(text)
+    assert refusal in out[-1][0] and s.stage == "confirm" and not tms.writes
+
+def test_a_day_taken_back_and_the_earliest_slot():
+    assert "29 Dec" not in chat("Can you come tomorrow? No wait, tomorrow I have office.")[2][-1][0]
+    assert chat("asap please")[0].stage == chat("earliest slot")[0].stage == "confirm"
+    assert [nlu.understand(x, NOW.date()).day for x in ("mangal shaam", "मंगल शाम", "budh subah")] == [date(2026, 12, d) for d in (29, 29, 30)]

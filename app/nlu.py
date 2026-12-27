@@ -17,7 +17,7 @@ DEV, TAM = re.compile(r"[\u0900-\u097F]"), re.compile(r"[\u0B80-\u0BFF]")
 DIGITS = str.maketrans("०१२३४५६७८९௦௧௨௩௪௫௬௭௮௯’‘", "0123456789" * 2 + "''")
 
 HINGLISH = rx(r"hai|haan|han|nahi|nahin|nai|kal|parso|aaj|mein|karo|kar|bhej|bhejo|chahiye|kya|galat|"
-              r"ke paas|ghar|tha|mera|maine|toh|phir|aao|subah|shaam|dopahar|theek|sahi|batao|accha|ek|bhai|bhaiya|kyun|mat|tum")
+              r"ke paas|ghar|tha|mera|maine|toh|phir|aao|subah|shaam|dopahar|theek|sahi|batao|accha|ek|bhai|bhaiya|kyun|mat|tum|koi|kisi|aur|din|tak|bahar|hu|hun|hoon|karunga|karungi|milega|milegi")
 TANGLISH = rx(r"na+lai(?:k+u)?|va+(?:ru)?nga|anupp\w*|en+ak+u|naan|vena+m|venda+m|illa+|pan+a\w*|mudiyuma|pakkathula")
 
 # ---- opt-out: "stop" on its own, or a stop word tied to messages ----
@@ -120,8 +120,12 @@ WHEN = rx(r"when (?:will|is|can|would|should|do|does|are|am|it)|when\W*$|where(?
           r"कब|कहाँ|कहां|எப்போ|எப்ப|எங்க")
 
 # "Anytime": leaves the choice to us. Only read as an answer to "when should we come?".
-ANY = rx(r"any ?(?:time|day|slot)|^\W*(?:any|either)\W*$|when ?ever|kabhi bhi|koi bhi (?:din|time|samay)|eppo venaalum",
-         r"कभी भी|किसी भी (?:दिन|समय)|कोई भी (?:दिन|समय)|எப்போது வேண்டுமானாலும்|எப்போ வேணாலும்")
+ANY = rx(r"any ?(?:time|day|slot)|asap|as soon as possible|earliest|jaldi se jaldi|^\W*(?:any|either)\W*$|when ?ever|kabhi bhi|koi bhi (?:din|time|samay)|eppo venaalum",
+         r"कभी भी|किसी भी (?:दिन|समय)|कोई भी (?:दिन|समय)|जल्द(?:ी)? से जल्द|எப்போது வேண்டுமானாலும்|எப்போ வேணாலும்")
+# "Some other day": the day we have been talking about is out.
+OTHER_DAY = rx(r"(?:another|(?:any|some)? ?other|different) (?:day|date)|(?:not|n't|can'?t do|cannot do) that day|that day (?:is |will )?(?:not|\w+n'?t|won'?t)|"
+               r"(?:koi|kisi) (?:aur|doo?sra|doo?sre) din|aur (?:koi|kisi) din|doo?sre din|us din na\w*|ver[au] na+l",
+               r"(?:कोई|किसी) (?:और|दूसरे|दूसरा) दिन|और (?:कोई|किसी) दिन|दूसरे दिन|उस दिन नहीं|வே(?:று|ற|றொரு|று ஒரு) நாள்|அந்த நாள் (?:வேண்டாம்|முடியாது)")
 CONTRAST = re.compile(r"\b(?:but|lekin|magar)\b|लेकिन|मगर|ஆனால்", re.I)
 
 # ---- addresses ----

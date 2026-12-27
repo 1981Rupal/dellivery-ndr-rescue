@@ -24,8 +24,8 @@ WEEKDAYS = [rx(l, n) for l, n in [
     ("wednesday|weds?|budh?[vw]a+r|[bp]u(?:dh?|th)an", "बुधवार|புதன்"), ("thursday|thu(?:rs?)?|guru[vw]a+r|brihaspati[vw]a+r|vi?y[ai]+zha[nm]\\w*", "गुरुवार|गुरूवार|बृहस्पतिवार|வியாழ"),
     ("friday|fri|shukra?[vw]a+r|velli", "शुक्रवार|வெள்ளி"), ("saturday|shani[vw]a+r|sani", "शनिवार|சனி"),
     ("sunday|ravi[vw]a+r|it[vw]a+r|nya+yiru", "रविवार|इतवार|ஞாயிற்று|ஞாயிறு")]]
-# "mangal ko", "som ko": the short names, only where "ko" shows a day is meant.
-SHORT = ["som", "mangal", "budh", "guru", "shukra?", "shani", "ravi"]
+# "mangal ko", "som shaam": the short names, only where the next word shows a day is meant.
+SHORT = ["som|सोम", "mangal|मंगल", "budh|बुध", "guru|गुरु", "shukra?|शुक्र", "shani|शनि", "ravi|रवि"]
 COUNT = {w: n for n, words in enumerate(("one ek एक ஒரு", "two do दो இரண்டு ரெண்டு", "three teen तीन மூன்று மூணு"), 1) for w in words.split()}
 N = rf"(\d|{'|'.join(COUNT)})"
 MONTH = "|".join(f"(?P<m{i}>{l}|{n})" for i, (l, n) in enumerate(MONTHS, 1))
@@ -68,7 +68,7 @@ DAYS = [
     (rx(r"day after(?: tomorrow| tmrw)?|parson?|na+lai(?:k+u)? ma?ru ?na+l", r"परसों|நாளை மறுநாள்|நாளை மறுதினம்|நாளன்னைக்கு|நாளைக்கு மறுநாள்"), lambda m, t: t + timedelta(2)),
     (rx(r"tomorrow|tomm?or+ow?|tmrw|tmr|tmw|kal|kl|na+lai(?:k+u)?", r"(?<!\S)कल|நாளை"), lambda m, t: t + timedelta(1)),
     (rx(r"today|tonight|this(?= (?:morning|afternoon|evening|noon)\b)|aaj|inn?a?ik+u|in[dr]+u", r"(?<!\S)आज|இன்று|இன்னைக்கு|இன்னிக்கு"), lambda m, t: t),
-    *((re.compile(rf"\b{w}(?= ko\b)", re.I), lambda m, t, i=i: t + timedelta((i - t.weekday()) % 7)) for i, w in enumerate(SHORT)),
+    *((re.compile(rf"(?<![\w\u0900-\u097F])(?:{w})(?= (?:(?:ko|subah|dopahar|shaa?m)\b|को|सुबह|दोपहर|शाम))", re.I), lambda m, t, i=i: t + timedelta((i - t.weekday()) % 7)) for i, w in enumerate(SHORT)),
     *((p, lambda m, t, i=i: t + timedelta((i - t.weekday()) % 7)) for i, p in enumerate(WEEKDAYS)),
 ]
 
@@ -97,9 +97,11 @@ def _clock(m: re.Match) -> str | None:
 GO = rx(r"come|deliver|send|bring|drop|re-?schedule|aana|aa ?jao|aao|aaiye|aaye|bhej\w*|la+o|lana|de (?:do|dena|jao)|va+(?:ru)?nga\w*|anupp\w*",
         r"आना|आओ|आइए|आएँ|आ जा|भेज|வாங்க|வாருங்|அனுப்பு")
 # English says "not" before the time, Hindi and Tamil say it after.
-NOT_BEFORE = rx(r"not|cannot|\w+n't|cant|wont|dont|never|nobody|no ?one|except|unavailable|travell?ing|busy|away|leaving|out of (?:station|town|city)")
+NOT_BEFORE = rx(r"not|cannot|\w+n't|cant|wont|dont|never|nobody|no ?one|except|unavailable|travell?ing|busy|away|leaving|out of (?:station|town|city)|have (?:an? |my )?(?:office|work|meeting|exam|function|wedding)")
+# "Away until Tuesday": every day up to it is out, not only Tuesday.
+UNTIL, UNTIL_AFTER = re.compile(r"\b(?:until|till?|through|up ?to)\W*(?:the )?$", re.I), re.compile(r"\S*\s*(?:tak\b|तक|வரை|varai)", re.I)
 NOT_AFTER = rx(r"nahin?|nahi|nai|nhi|mat|na(?= (?:aana|aao|aaye|bhej))|bahar|illa+|ma+t+[ae]+n\w*|mudiya\w*|ven(?:d)?a+m|\w+a+[dt]h?e+(?:nga|rgal)\w*",
-               r"नहीं|नही|(?<!\S)(?:मत|न|ना)(?!\S)|बाहर|வேண்டாம்|வேணாம்|வேணா(?!\w)|ாதீ|இல்லை|இல்ல(?!\w)|மாட்ட|முடியாது|வெளியூர்")
+               r"नहीं|नही|(?<!\S)(?:मत|न|ना)(?!\S)|बाहर|வேண்டாம்|வேணாம்|வேணா(?!\w)|ாதீ|இல்லை|இல்ல(?!\w)|மாட்ட|முடியாது|வெளியூர")
 NOPE = re.compile(r"\W*(?:nahin?|nahi|nai|nhi|illa|नहीं|இல்லை)\W+(?:(?:yaa?r|bhai\w*|bhaiya|ji|sir|madam|are+y?|na|please|anna|यार|भाई|भैया|जी|सर|अरे|சார்|அண்ணா)\W+)*$", re.I)
 # Sounds negative, but rules no time out: "can't you come today?", "don't cancel", "not before 5".
 HARMLESS = rx(r"(?:can|won|could)'?t you|why (?:can|don)'?t|(?:don'?t|do not|never|not) (?:want to |\w+ )?(?:cancel|return|stop|worry|forget|refuse|band)|didn'?t (?:cancel|return|refuse)|"
@@ -189,8 +191,10 @@ def read(text: str, today: date) -> Reading:
             times = [t for t in times if t.start >= past.end() and GO.search(clause, past.end())]
         out, used = _ruled_out(clause, times)
         r.ruled_out += [(next(iter(t.days), None), next(iter(t.slots), None)) for t in out]
+        r.ruled_out += [(today + timedelta(n), None) for t in out if t.days and (UNTIL.search(clause[:t.start]) or UNTIL_AFTER.match(clause, t.end)) for n in range((t.days[0] - today).days)]
         if not times and not past and (r.day or slots) and THERE.search(clause) and (NOT_BEFORE.search(clause) or NOT_AFTER.search(clause)):
             r.ruled_out.append((r.day, next(iter(slots), None))); r.day, slots = None, []     # "tomorrow evening, I'm not home"
+        if r.day and any(r.day in t.days and not t.slots for t in out): r.day, slots = None, []      # "Monday? No wait, Monday I have office"
         kept = [t for t in times if t not in out]
         day = next((t.days[0] for t in reversed(kept) if t.days), None)
         here = [s for t in kept for s in t.slots]
