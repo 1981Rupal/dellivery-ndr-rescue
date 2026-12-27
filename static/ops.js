@@ -342,6 +342,7 @@ for (const b of document.querySelectorAll("[data-page]")) b.onclick = () => {
   if (page === "quality" && !$("quality").children.length) drawQuality();
   refresh();
 };
+$("help").onclick = () => $("help-dialog").showModal();
 $("prev").onclick = () => { offset = Math.max(0, offset - 50); drawList(); };
 $("next").onclick = () => { offset += 50; drawList(); };
 $("logout").onclick = async () => { await fetch("/api/logout", { method: "POST" }); location.href = "/login"; };

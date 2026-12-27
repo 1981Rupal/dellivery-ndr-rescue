@@ -8,12 +8,25 @@ When a cash-on-delivery parcel cannot be delivered, someone has to reach the cus
 <sub>All data in these pictures is TMS sandbox data, with test replies typed by us.</sub>
 
 ## Try it in two minutes
-1. Open the [live app](https://dellivery-ndr-rescue-pi-six.vercel.app) and sign in with the password sent with the submission.
+1. Open the [live app](https://dellivery-ndr-rescue-pi-six.vercel.app) and sign in. The password is `[removed]`.
 2. Click **New test shipment**, pick a reason and a language, and create it.
 3. Reply in the **Customer's phone** tab. For example: `parso shaam ko bhej do`, then `haan`.
 4. Open the **Shipment** tab. The new slot is there, and it is saved in the TMS.
 
 Worth trying next: a five-digit pincode, `give me 10% off`, `mera order kab aayega?`, `STOP`, or **Take over** and write to the customer yourself.
+
+### What to do to see something update
+| To see | Do this | Look here |
+|---|---|---|
+| One delivery get fixed | **New test shipment**, then reply as the customer and say "yes" | **Shipment** tab, and the timeline in the chat |
+| Your own failed delivery | Call the [test hooks](#your-own-shipments) with its AWB and your TMS key | **Inbox**, with the source set to **Test runs** |
+| Your own chats scored | **Quality**, then **Test your own file** | The same page. It names your file and the time it ran |
+| A brand's rules change | **Brands**, change a setting and save | The next message in any chat for that brand |
+| The pilot numbers move | In the **Inbox** with the source set to **Pilot**, open a chat and reply in **Customer's phone** | The numbers at the top |
+
+Files uploaded on **Quality** are only scored. They never change the inbox or the TMS. The console has the same steps under **How to test**.
+
+The live console is a shared demo on sandbox data, so another visitor may have changed a chat or a brand setting.
 
 ## What it does
 - **Handles all five failure reasons:** not reachable, address issue, wants it later, refused, cash not ready.
@@ -95,7 +108,7 @@ Every setting is explained in [.env.example](.env.example).
 | Where | Login |
 |---|---|
 | Console on your machine | Password `localtest` |
-| Console on the live app | Password sent with the submission |
+| Console on the live app | Password `[removed]` |
 | Customer chat, `/c/<id>` | None: the link is random and works as the key |
 
 ### Tests

@@ -8,6 +8,7 @@
   <h1>NDR Rescue</h1>
   <nav><button data-page="inbox" aria-current="page">Inbox</button><button data-page="results">Results</button><button data-page="brands">Brands</button><button data-page="quality">Quality</button></nav>
   <span class="grow"></span>
+  <button class="quiet" id="help">How to test</button>
   <button class="btn" id="new">New test shipment</button>
   <button class="quiet" id="logout">Sign out</button>
 </header>
@@ -49,6 +50,17 @@
   <label>Customer's language<select class="field" id="new-language"><option value="en">English</option><option value="hi">Hindi</option><option value="ta">Tamil</option></select></label>
   <p class="error" role="alert"></p>
   <div class="end"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn main" value="go">Create shipment</button></div>
+</form></dialog>
+<dialog id="help-dialog" class="guide"><form method="dialog">
+  <h2>How to test</h2>
+  <dl>
+    <dt>Fix one delivery</dt><dd>Click <b>New test shipment</b> and create one. Reply under <b>Customer's phone</b>, for example "day after tomorrow evening", then "yes". The new slot appears under <b>Shipment</b>, and is saved in the TMS sandbox.</dd>
+    <dt>Use your own shipment</dt><dd>Call the test hooks in the README with its AWB and your TMS key. The chat appears in the Inbox when you change <b>Pilot</b> to <b>Test runs</b>.</dd>
+    <dt>Score your own chats</dt><dd>Open <b>Quality</b> and choose <b>Test your own file</b>. This only scores the file. It does not change the Inbox or the TMS.</dd>
+    <dt>Change a brand's rules</dt><dd>Open <b>Brands</b>, change a setting and save. It applies from the next message.</dd>
+  </dl>
+  <p><a href="https://github.com/1981Rupal/dellivery-ndr-rescue#what-to-do-to-see-something-update" target="_blank" rel="noopener">Read the full guide</a></p>
+  <div class="end"><button class="btn main">Close</button></div>
 </form></dialog>
 <dialog id="rto-dialog"><form method="dialog">
   <h2>Return this order?</h2>

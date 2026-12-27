@@ -119,6 +119,7 @@ body { height: 100dvh; display: flex; flex-direction: column; }
 .results .small { color: var(--mute); font-size: 14px; margin-top: 10px; }
 
 dialog { border: 0; border-radius: 14px; padding: 24px; width: min(420px, calc(100vw - 32px)); color: inherit; }
+.guide { width: min(560px, calc(100vw - 32px)); } .guide dl { display: grid; gap: 12px; } .guide dt { font-weight: 600; color: var(--ink); } .guide a { color: var(--info); }
 dialog::backdrop { background: #171b2699; }
 dialog form { display: grid; gap: 14px; } dialog h2 { font-size: 20px; color: var(--ink); } dialog p { color: var(--mute); } dialog .error { color: var(--bad); }
 dialog label { display: grid; gap: 4px; font-weight: 500; } .end { display: flex; justify-content: flex-end; gap: 8px; }
