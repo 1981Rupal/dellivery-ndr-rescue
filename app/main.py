@@ -262,10 +262,10 @@ async def evals_samples():
     return await evals.report(evals.DATA.read_text(encoding="utf-8"))
 
 @app.post("/api/ops/evals", dependencies=[Depends(ops)])
-async def evals_upload(request: Request):
+async def evals_upload(request: Request, s: Service = Depends(svc)):
     from evals import run as evals
     if int(request.headers.get("content-length") or 0) > 2_000_000: raise HTTPException(413, "That file is over 2 MB")
-    try: return await evals.report((await request.body()).decode("utf-8-sig"))
+    try: return await evals.report((await request.body()).decode("utf-8-sig"), brand=s.brand)
     except UnicodeDecodeError: raise HTTPException(422, "Save the file as UTF-8 text")
     except ValueError as e: raise HTTPException(422, str(e))
 

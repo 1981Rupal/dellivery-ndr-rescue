@@ -234,31 +234,64 @@ function describe(x) {
   const { action, ...rest } = x;
   return [GOLD[action] || action, ...Object.entries(rest).filter(([, v]) => v != null).map(([k, v]) => `${k.replaceAll("_", " ")}: ${v}`)].join(", ");
 }
+function caseList(r) {
+  const words = el("input", { type: "search", className: "field", placeholder: "Search messages or ID", ariaLabel: "Search messages or ID" });
+  const missed = el("input", { type: "checkbox" }), count = el("p", { className: "small", role: "status" }), list = el("div", { className: "cases" });
+  const draw = () => {
+    const q = words.value.trim().toLowerCase();
+    const hits = r.cases.filter((c) => (!missed.checked || !c.ok) && (!q || (c.id + " " + c.chat.map((m) => m[1]).join(" ")).toLowerCase().includes(q)));
+    count.textContent = `Showing ${hits.length} of ${r.total}` + (r.total > r.cases.length ? `. Only the first ${r.cases.length} can be opened here.` : "");
+    list.replaceChildren(...hits.map((c) => {
+      const said = c.chat.filter((m) => m[0] === "customer").map((m) => m[1]).join(" / ");
+      const d = el("details", {}, el("summary", {}, el("b", { textContent: c.id }), el("span", { textContent: said || (r.kind === "shipments" ? c.chat[0][1] : "No reply from the customer") }),
+        c.expected ? el("span", { className: "tag " + (c.ok ? "ok" : "bad"), textContent: c.ok ? "Right" : "Miss" }) : null));
+      d.ontoggle = () => {                               // built on first open, as there can be hundreds
+        if (!d.open || d.children.length > 1) return;
+        d.append(el("div", { className: "played" }, ...c.chat.map(([who, text]) => el("div", { className: "msg " + (who === "agent" ? "agent" : "") }, text, el("small", { textContent: who === "agent" ? "Agent" : "Customer" }))),
+          c.expected ? el("p", { className: "small", textContent: `Should: ${describe(c.expected)}. Did: ${describe(c.got)}.` }) : null));
+      };
+      return d;
+    }));
+  };
+  words.oninput = missed.oninput = draw; draw();
+  return el("section", {}, el("h3", { textContent: r.kind === "shipments" ? "First message for each shipment" : "Every conversation, message by message" }),
+    el("div", { className: "tools" }, words, r.kind === "shipments" ? null : el("label", {}, missed, " Only misses")), count, list);
+}
 async function drawQuality(text, name) {
   const page = $("quality");
   page.setAttribute("aria-busy", "true");
   const file = el("input", { type: "file", accept: ".jsonl,.json,.txt", hidden: true, id: "eval-file" });
   file.onchange = async () => { if (file.files[0]) drawQuality(await file.files[0].text(), file.files[0].name); };
-  const error = el("p", { className: "error", role: "alert" });
-  const tools = el("div", { className: "tools" }, el("button", { className: "btn main", textContent: "Run the 300 samples", onclick: () => drawQuality() }), el("button", { className: "btn", textContent: "Test your own file", onclick: () => file.click() }), file, error);
-  let r;
-  try { r = await api("evals", text); }
-  catch (e) { error.textContent = `${name}: ${e.message}`; }
+  const tools = el("div", { className: "tools" }, el("button", { className: "btn main", textContent: "Run the 300 samples", onclick: () => drawQuality() }), el("button", { className: "btn", textContent: "Test your own file", onclick: () => file.click() }), file);
+  const format = el("details", { className: "small" }, el("summary", { textContent: "File format for your own test" }),
+    el("p", { textContent: "One JSON object per line, saved as UTF-8. For conversations, day_offset counts from the day of the first message, and no_reply has an empty customer_turns." }),
+    el("pre", { textContent: '{"customer_turns": ["kal shaam ko bhej do", "haan"], "language": "hinglish", "gold": {"action": "reattempt", "day_offset": 1, "slot": "evening"}}\n{"customer_turns": ["I never ordered this, cancel it", "yes"], "language": "en", "gold": {"action": "rto"}}' }),
+    el("p", { textContent: "A file of failed deliveries, such as ndr_events.jsonl, works too. It needs an awb on each line, and shows the first message each customer would get." }));
+  let r, problem;
+  try { r = await api("evals", text); } catch (e) { problem = e.message; }
   page.removeAttribute("aria-busy");
-  if (!r) { page.querySelector(".tools") ? page.querySelector(".tools").replaceWith(tools) : page.replaceChildren(tools); return; }
-  const bars = (title, group, label) => el("section", {}, el("h3", { textContent: title }), el("table", {}, el("tbody", {}, ...Object.entries(group).sort((a, b) => b[1][1] - a[1][1]).map(([k, [good, total]]) => {
+  const at = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
+  const ran = (what) => el("p", { className: "ran", role: "status" }, el("b", { textContent: name || "Built-in samples" }), ` ${what} at ${at}`);
+  if (!r) { page.replaceChildren(el("div", {}, ran("could not be tested"), el("h2", { textContent: "Nothing was tested." }), el("p", { className: "error", role: "alert", textContent: problem })), tools, format); return; }
+  const bars = (title, group, label) => el("section", {}, el("h3", { textContent: title }), el("table", {}, el("tbody", {}, ...Object.entries(group).map(([k, v]) => [k, ...(Array.isArray(v) ? [...v, `${v[0]} of ${v[1]}`] : [v, r.total, v])]).sort((a, b) => b[2] - a[2] || b[1] - a[1]).map(([k, good, total, shown]) => {
     const i = el("i"); i.style.width = (100 * good) / total + "%";
-    return el("tr", {}, el("td", { textContent: label[k] || k }), el("td", {}, el("div", { className: "meter" }, i)), el("td", { className: "n", textContent: `${good} of ${total}` }));
+    return el("tr", {}, el("td", { textContent: label[k] || k }), el("td", {}, el("div", { className: "meter" }, i)), el("td", { className: "n", textContent: shown }));
   }))));
-  const headline = el("h2", {}, el("em", { textContent: `${r.passed} of ${r.total}` }), " conversations ended the right way.");
-  page.replaceChildren(el("div", {}, headline, el("p", { className: "small", textContent: `${name || "Sample conversations"}, run just now in ${r.seconds} s by the rules alone, against a stand-in TMS. ${name ? "" : "The rules were tuned on these same samples, so expect less on real customers."}` })),
+  const safe = "Nothing is saved, no customer or TMS is contacted, and the inbox does not change.";
+  if (r.kind === "shipments") {
+    page.replaceChildren(el("div", {}, ran("was read"), el("h2", {}, el("em", { textContent: r.total.toLocaleString("en-IN") }), ` shipment${r.total === 1 ? " has" : "s have"} a first message ready.`),
+      el("p", { className: "small", textContent: `This file has failed deliveries but no customer replies, so there is nothing to score. ${safe}` })), tools,
+      el("div", { className: "two" }, bars("By reason", r.reasons, REASON), bars("By language", r.languages, LANGUAGE)), caseList(r), format);
+    return;
+  }
+  const note = !name ? "The rules were tuned on these same samples, so expect less on real customers."
+    : r.same_as_samples ? "This file is the same as the built-in samples, so the result is the same too. Change a line and test it again to see the result change." : safe;
+  page.replaceChildren(el("div", {}, ran(`finished`), el("h2", {}, el("em", { textContent: `${r.passed} of ${r.total}` }), ` conversation${r.total === 1 ? "" : "s"} ended the right way.`),
+      el("p", { className: "small", textContent: `Played by the rules alone, against a stand-in TMS, in ${r.seconds} s. ${note}` })),
     tools,
     el("section", {}, el("h3", { textContent: "Safety rules broken" }), el("div", { className: "safety" }, ...Object.entries(r.safety).map(([k, n]) => el("div", { className: n ? "bad" : "" }, el("b", { textContent: n }), SAFETY[k])))),
     el("div", { className: "two" }, bars("By what should happen", r.actions, GOLD), bars("By language", r.languages, LANGUAGE)),
-    r.misses.length ? el("section", { className: "scroll misses" }, el("h3", { textContent: r.total - r.passed > r.misses.length ? `First ${r.misses.length} of ${r.total - r.passed} misses` : "Misses" }), el("table", {}, el("thead", {}, el("tr", {}, ...["Conversation", "Customer said", "Expected", "Got"].map((t) => el("th", { textContent: t })))),
-      el("tbody", {}, ...r.misses.map((m) => el("tr", {}, el("td", { textContent: m.id }), el("td", { textContent: m.turns.join(" / ") || "Nothing" }), el("td", { textContent: describe(m.expected) }), el("td", { textContent: describe(m.got) })))))) : null,
-    el("details", { className: "small" }, el("summary", { textContent: "File format for your own test" }), el("p", { textContent: "One JSON object per line, saved as UTF-8. day_offset counts from the day of the first message. For no_reply, leave customer_turns empty. Nothing is saved, and no customer or TMS is contacted." }),
-      el("pre", { textContent: '{"customer_turns": ["kal shaam ko bhej do", "haan"], "language": "hinglish", "gold": {"action": "reattempt", "day_offset": 1, "slot": "evening"}}\n{"customer_turns": ["I never ordered this, cancel it", "yes"], "language": "en", "gold": {"action": "rto"}}' })));
+    caseList(r), format);
 }
 
 // ---- results ----

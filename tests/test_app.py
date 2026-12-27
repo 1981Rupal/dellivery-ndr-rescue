@@ -434,7 +434,12 @@ def test_quality_page_runs_samples_and_uploads():
         wrong = {"customer_turns": ["tomorrow evening", "yes"], "gold": {"action": "rto"}}
         r = (await post(json.dumps(wrong))).json()
         assert (r["passed"], r["total"], r["misses"][0]["id"]) == (0, 1, "1")
-        for bad in ("", "not json", "[1]", '{"gold":{}}', '{"customer_turns":["x"],"gold":{"action":"dance"}}',
+        assert not r["cases"][0]["ok"] and [w for w, _ in r["cases"][0]["chat"]] == ["agent", "customer"] * 2 + ["agent"]
+        same = (await post(open("evals/data/sample_conversations.jsonl", encoding="utf-8").read())).json()
+        assert same["same_as_samples"] and len(same["cases"]) == 300 and not r["same_as_samples"]
+        r = (await post('{"awb":"A1","reason_code":"ADDRESS_ISSUE","customer":{"name":"Asha Rao","phone":null}}\n{"awb":"A2"}')).json()
+        assert (r["kind"], r["total"]) == ("shipments", 2) and "Asha" in r["cases"][0]["chat"][0][1]
+        for bad in ("", "not json", "[1]", '{"gold":{}}', '{"awb":5}', '{"awb":"A","customer":"x"}', '{"awb":"A"}\n{"customer_turns":["x"]}', '{"customer_turns":["x"],"gold":{"action":"dance"}}',
                     '{"customer_turns":["x"],"gold":{"action":"reattempt"}}', '{"customer_turns":[],"gold":{"action":"rto"}}'):
             x = await post(bad); assert x.status_code == 422 and x.json()["detail"], bad
     asyncio.run(go())

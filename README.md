@@ -66,7 +66,7 @@ curl -X POST $APP/api/eval/conversations/CONVERSATION_ID/messages -H "content-ty
 These chats appear in the console under **Test runs**, and are left out of the pilot numbers.
 
 ### Your own scripted conversations
-Open **Quality**, then **Test your own file**. You get the score, every miss, and any safety rule broken. The page shows the file format. Nothing is saved and the TMS is not contacted.
+Open **Quality**, then **Test your own file**. You get the score, any safety rule broken, and every conversation to open and read, misses first. The page shows the file format. A file of failed deliveries, such as `ndr_events.jsonl`, works too: it shows the first message each customer would get. Nothing is saved and the TMS is not contacted.
 
 ![The Quality page: 300 of 300 sample conversations, with the safety rules and results by action and language.](docs/images/quality.jpg)
 
