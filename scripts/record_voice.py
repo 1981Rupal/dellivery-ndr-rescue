@@ -23,7 +23,7 @@ NUMBER = {"1": "ஒன்றை", "2": "இரண்டை", "3": "மூன்�
 def lines() -> set[str]:
     times = [(day, slot["ta"]) for day in voice.DAYS["ta"].split()[:6] for slot in SLOT.values()]
     press = lambda key, label: voice.WORDS["press"]["ta"].format(label=label, key=key)
-    texts = [voice.WORDS[k]["ta"].replace("{brand} ", "") for k in ("hello", "address", "check_address", "other_time")]
+    texts = [voice.WORDS[k]["ta"].replace("{brand} ", "") for k in ("welcome", "hello", "address", "check_address", "other_time")]
     texts += [T[k]["ta"].format(day=d, slot=s) for k in ("confirm_reattempt", "done_reattempt", "status_booked") for d, s in times]
     texts += [T[k]["ta"] for k in ("confirm_prepaid", "confirm_rto", "done_address_update", "done_prepaid", "done_rto", "status_rto", "opted_out", "close_politely", "handoff", "ask_change")]
     keys = [press(k, voice.KEYS["slot"]["ta"].format(day=d, slot=s)) for k in "1234" for d, s in times]
@@ -32,7 +32,7 @@ def lines() -> set[str]:
 
 
 def as_spoken(line: str) -> str:
-    return re.sub(r"(\d)-ஐ", lambda m: NUMBER[m[1]], line).replace("Dellivery-யின்", "டெலிவரியின்")
+    return re.sub(r"(\d)-ஐ", lambda m: NUMBER[m[1]], line).replace("Dellivery-க்கு", "டெலிவரிக்கு")
 
 
 def sounds(text: str) -> str:

@@ -222,3 +222,15 @@ def test_every_tamil_sentence_of_a_call_is_recorded():
     asyncio.run(go())
     s, _ = agent.open_conversation(ndr())
     assert voice.script(s, ndr(), datetime.now(agent.IST))["audio"] == []           # other languages use the device's voice
+
+
+@pytest.mark.parametrize("lang, welcome", [("en", "Welcome to Dellivery. "), ("hinglish", "Dellivery mein aapka swagat hai. "), ("hi", "Dellivery में आपका स्वागत है। "), ("ta", "Dellivery-க்கு வரவேற்கிறோம். ")])
+def test_every_call_opens_with_a_welcome_and_what_it_is_about(lang, welcome):
+    s, _ = agent.open_conversation(voice_ndr := {"brand": "Plum", "reason_code": "CUSTOMER_NOT_REACHABLE", "customer": {"name": "Asha", "preferred_language": lang}, "address": {"city": "Pune"}})
+    now = datetime(2026, 12, 28, 9, tzinfo=agent.IST)
+    first = voice.script(s, voice_ndr, now)
+    assert first["text"].startswith(welcome) and "Plum" in first["text"] and len(first["speak"]) > 3
+    s.stage, s.outcome, s.proposal, s.written, s.recall = "closed", "reattempt", "reattempt", ["reattempt"], True
+    s.draft = {"day": "2026-12-29", "slot": "evening"}
+    again = voice.script(s, voice_ndr, now)
+    assert again["text"].startswith(welcome) and "29 Dec" in again["text"] and (lang != "ta" or first["audio"] and again["audio"])

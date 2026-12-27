@@ -22,10 +22,11 @@ HOURS = range(9, 21)              # IST. Nobody is called at night
 
 # What the call says before each key, and the message that key sends.
 WORDS = {
-    "hello": {"en": "Hello. This is an automated call from Dellivery about your {brand} order. We could not deliver it.",
-              "hinglish": "Namaste. Yeh Dellivery ki automatic call hai, aapke {brand} order ke baare mein. Delivery nahi ho payi.",
-              "hi": "नमस्ते। यह Dellivery की ऑटोमैटिक कॉल है, आपके {brand} ऑर्डर के बारे में। डिलीवरी नहीं हो पाई।",
-              "ta": "வணக்கம். உங்கள் {brand} ஆர்டர் பற்றி Dellivery-யின் தானியங்கி அழைப்பு. டெலிவரி செய்ய முடியவில்லை."},
+    "welcome": {"en": "Welcome to Dellivery.", "hinglish": "Dellivery mein aapka swagat hai.", "hi": "Dellivery में आपका स्वागत है।", "ta": "Dellivery-க்கு வரவேற்கிறோம்."},
+    "hello": {"en": "This is an automated call regarding your {brand} order. We could not deliver it.",
+              "hinglish": "Yeh automatic call aapke {brand} order ke baare mein hai. Delivery nahi ho payi.",
+              "hi": "यह ऑटोमैटिक कॉल आपके {brand} ऑर्डर के बारे में है। डिलीवरी नहीं हो पाई।",
+              "ta": "இது உங்கள் {brand} ஆர்டர் பற்றிய தானியங்கி அழைப்பு. டெலிவரி செய்ய முடியவில்லை."},
     "address": {"en": "We need your full address. Please type it in the chat after this call.",
                 "hinglish": "Humein aapka poora address chahiye. Call ke baad chat mein likh dijiye.",
                 "hi": "हमें आपका पूरा पता चाहिए। कॉल के बाद चैट में लिख दीजिए।",
@@ -85,6 +86,7 @@ def _question(s: State, ndr: dict, now: datetime, lang: str) -> tuple[str, dict[
     booked = {"reattempt", "rto"} & {*s.written}
     if booked and (s.recall or s.stage == "open"):              # a call about a settled delivery: a booked slot is moved by a person
         text = say("status_rto", lang) if "rto" in s.written else say("status_booked", lang, day=fmt(date.fromisoformat(s.draft["day"])), slot=SLOT[s.draft["slot"]][lang])
+        if s.recall and (s.proposal != "rto" or "rto" in s.written): text = WORDS["welcome"][lang] + " " + text      # not again after "return it?" "no"
         cancel = {"4": key("rto")} if "rto" in s.allowed and s.outcome in ("reattempt", "address_update") else {}
         return text, cancel | {"5": key("human"), "9": key("stop")}
     slot_due = s.outcome in ("address_update", "prepaid") and "reattempt" not in s.written and "reattempt" in s.allowed
@@ -93,7 +95,7 @@ def _question(s: State, ndr: dict, now: datetime, lang: str) -> tuple[str, dict[
             return agent.confirmation(s.outcome, {**s.draft, "date": s.draft.get("day")}, lang), {}
         return say({"opt_out": "opted_out", "abuse": "close_politely"}.get(s.outcome, "handoff"), lang), {}
     keys, fixed = {}, next((w for w in reversed(s.written) if w in ("address_update", "prepaid")), None)
-    text = agent.confirmation(fixed, s.draft, lang) if fixed else WORDS["hello"][lang].format(brand=ndr["brand"])
+    text = agent.confirmation(fixed, s.draft, lang) if fixed else WORDS["welcome"][lang] + " " + WORDS["hello"][lang].format(brand=ndr["brand"])
     if ndr["reason_code"] == "ADDRESS_ISSUE" and "address_update" not in s.written: text += " " + WORDS["address"][lang]
     elif "reattempt" in s.allowed:
         for k, (day, slot) in enumerate(_times(s, now), 1):
