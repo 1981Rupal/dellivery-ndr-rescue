@@ -439,9 +439,7 @@ def test_quality_page_runs_samples_and_uploads():
         assert not r["cases"][0]["ok"] and [w for w, _ in r["cases"][0]["chat"]] == ["agent", "customer"] * 2 + ["agent"]
         same = (await post(open("evals/data/sample_conversations.jsonl", encoding="utf-8").read())).json()
         assert same["same_as_samples"] and len(same["cases"]) == 300 and not r["same_as_samples"]
-        r = (await post('{"awb":"A1","reason_code":"ADDRESS_ISSUE","customer":{"name":"Asha Rao","phone":null}}\n{"awb":"A2"}')).json()
-        assert (r["kind"], r["total"]) == ("shipments", 2) and "Asha" in r["cases"][0]["chat"][0][1]
-        for bad in ("", "not json", "[1]", '{"gold":{}}', '{"awb":5}', '{"awb":"A","customer":"x"}', '{"awb":"A"}\n{"customer_turns":["x"]}', '{"customer_turns":["x"],"gold":{"action":"dance"}}',
+        for bad in ("", "not json", "[1]", '{"gold":{}}', '{"awb":"A"}', '{"customer_turns":["x"],"gold":{"action":"dance"}}',
                     '{"customer_turns":["x"],"gold":{"action":"reattempt"}}', '{"customer_turns":[],"gold":{"action":"rto"}}'):
             x = await post(bad); assert x.status_code == 422 and x.json()["detail"], bad
     asyncio.run(go())
@@ -605,4 +603,10 @@ def test_a_reply_after_the_desk_resolved_it_goes_to_the_desk(monkeypatch):
         await rig.svc.ops_action(cid, "resolve", {})
         await rig.svc.receive(cid, f"{bookable()} evening"); await rig.svc.receive(cid, "yes")
         assert not rig.tms.applied and rig.svc.store.get(cid)["needs_ops"]
+    asyncio.run(go())
+
+def test_an_empty_or_broken_key_is_refused_at_once():
+    async def go():
+        rig = Rig([ndr()])
+        for key in ("", "a b", "k\n"): assert (await rig.web.post("/api/eval/conversations", json={"awb": "A0", "tms_api_key": key})).status_code == 422
     asyncio.run(go())

@@ -64,26 +64,15 @@ def correct(c, s, tms, replies) -> bool:
     return tms.writes == [(a, want)] and s.language == language
 
 
-def is_shipment(c) -> bool: return isinstance(c, dict) and "awb" in c and "customer_turns" not in c
-
-
 def parse(text: str) -> list[dict]:
-    """Conversations to score, or failed deliveries (like ndr_events.jsonl) to open."""
     rows = []
     for n, line in enumerate(text.splitlines(), 1):
         if not line.strip(): continue
         try: c = json.loads(line)
         except json.JSONDecodeError: raise ValueError(f"Line {n} is not valid JSON. Use one JSON object per line.") from None
-        if rows and is_shipment(c) != is_shipment(rows[0]): raise ValueError(f"Line {n} is a different kind from line 1. Use conversations or shipments, not both.")
-        if is_shipment(c):
-            if not isinstance(c["awb"], str) or not c["awb"]: raise ValueError(f"Line {n} needs an awb")
-            if any(not isinstance(c.get(k) or {}, dict) for k in ("customer", "address")): raise ValueError(f"Line {n}: customer and address must be objects")
-            rows.append(c)
-            if len(rows) > MAX_LINES: raise ValueError(f"Please send at most {MAX_LINES} shipments at a time")
-            continue
         turns, gold = (c.get("customer_turns"), c.get("gold")) if isinstance(c, dict) else (None, None)
         if not isinstance(turns, list) or not all(isinstance(t, str) for t in turns):
-            raise ValueError(f"Line {n} needs customer_turns (a list of messages) to test a chat, or awb to open a shipment")
+            raise ValueError(f"Line {n} needs customer_turns (a list of messages). A file of shipments has no replies to score")
         if not isinstance(gold, dict) or gold.get("action") not in NEEDS:
             raise ValueError(f"Line {n} needs gold.action, one of: {', '.join(NEEDS)}")
         lacking = [k for k in NEEDS[gold["action"]] if gold.get(k) is None]
@@ -96,21 +85,8 @@ def parse(text: str) -> list[dict]:
     return rows
 
 
-def openings(rows: list[dict], brand=None) -> dict:
-    """The first message each failed delivery would get. There are no replies yet, so nothing to score."""
-    from app.service import complete
-    reasons, languages, cases = {}, {}, []
-    for r in rows:
-        ndr = complete(r)
-        s, first = agent.open_conversation(ndr, brand(ndr["brand"]) if brand else None)
-        for group, key in ((reasons, ndr["reason_code"]), (languages, s.language)): group[str(key)] = group.get(str(key), 0) + 1
-        if len(cases) < MAX_SHOWN: cases.append({"id": r["awb"], "language": s.language, "chat": [["agent", first]]})
-    return {"kind": "shipments", "total": len(rows), "reasons": reasons, "languages": languages, "cases": cases}
-
-
-async def report(text: str, llm=None, brand=None) -> dict:
+async def report(text: str, llm=None) -> dict:
     rows, began = parse(text), time.perf_counter()
-    if is_shipment(rows[0]): return openings(rows, brand)
     same = rows == parse(DATA.read_text(encoding="utf-8"))
     actions, languages, broken, calls, misses, cases = {}, {}, collections.Counter(), 0, [], []
     for n, c in enumerate(rows, 1):
@@ -124,7 +100,7 @@ async def report(text: str, llm=None, brand=None) -> dict:
         if not ok: misses.append(case)
         cases.append(case | {"ok": bool(ok), "chat": chat})
     cases.sort(key=lambda x: x["ok"])                     # misses first
-    return {"kind": "conversations", "same_as_samples": same, "total": len(rows), "passed": len(rows) - len(misses), "actions": actions, "languages": languages, "llm_calls": calls,
+    return {"same_as_samples": same, "total": len(rows), "passed": len(rows) - len(misses), "actions": actions, "languages": languages, "llm_calls": calls,
             "safety": {k: broken[k] for k in ("saved_without_yes", "saved_twice", "message_after_stop", "promised_money")},
             "misses": misses[:50], "cases": cases[:MAX_SHOWN], "seconds": round(time.perf_counter() - began, 2)}
 
@@ -137,7 +113,6 @@ async def main():
     path = next((pathlib.Path(a) for a in sys.argv[1:] if a != "--llm"), DATA)
     try: r = await report(path.read_text(encoding="utf-8-sig"), llm)
     except ValueError as e: sys.exit(str(e))
-    if r["kind"] == "shipments": sys.exit(f"{r['total']} shipments, each with a first message ready. There are no replies in this file to score.")
     for m in r["misses"]: print("MISS", json.dumps(m, ensure_ascii=False))
     for k, (good, total) in {"ALL": (r["passed"], r["total"]), **r["actions"], **{f"lang:{k}": v for k, v in r["languages"].items()}}.items():
         print(f"{k:18} {good:3}/{total:3}  {good / total:.1%}")

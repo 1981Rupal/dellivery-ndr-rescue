@@ -69,6 +69,7 @@ stateDiagram-v2
   open --> closed: STOP, abuse, silence or 3 misunderstandings
   closed --> open: address or payment fixed, slot still needed
   closed --> confirm: customer cancels after booking
+  closed --> open: a late answer after no reply, unless ops resolved it
 ```
 The slot is checked again at the moment of the "yes", because it may have closed since the read-back. Moving a slot that is already booked goes to ops, because the TMS would add a second booking.
 

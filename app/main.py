@@ -77,7 +77,7 @@ def ops(request: Request, cred: HTTPBasicCredentials | None = Depends(HTTPBasic(
 
 class Text(BaseModel): text: str = Field(min_length=1, max_length=2000)
 class OpsText(Text): sure: bool = False      # a second click, when the text sounds like a promise
-class EvalStart(BaseModel): awb: str; tms_api_key: str
+class EvalStart(BaseModel): awb: str; tms_api_key: str = Field(pattern=r"^[!-~]+$")      # a key that fits in a header
 class Login(BaseModel): password: str = Field(max_length=200)
 class Sandbox(BaseModel):
     reason: Literal["CUSTOMER_NOT_REACHABLE", "ADDRESS_ISSUE", "FUTURE_DELIVERY_REQUESTED", "CUSTOMER_REFUSED", "COD_NOT_READY"]
@@ -263,10 +263,10 @@ async def evals_samples():
     return await evals.report(evals.DATA.read_text(encoding="utf-8"))
 
 @app.post("/api/ops/evals", dependencies=[Depends(ops)])
-async def evals_upload(request: Request, s: Service = Depends(svc)):
+async def evals_upload(request: Request):
     from evals import run as evals
     if int(request.headers.get("content-length") or 0) > 2_000_000: raise HTTPException(413, "That file is over 2 MB")
-    try: return await evals.report((await request.body()).decode("utf-8-sig"), brand=s.brand)
+    try: return await evals.report((await request.body()).decode("utf-8-sig"))
     except UnicodeDecodeError: raise HTTPException(422, "Save the file as UTF-8 text")
     except ValueError as e: raise HTTPException(422, str(e))
 

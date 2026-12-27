@@ -26,7 +26,7 @@ Worth trying next: a five-digit pincode, `give me 10% off`, `mera order kab aaye
 
 Files uploaded on **Quality** are only scored. They never change the inbox or the TMS. The console has the same steps under **How to test**.
 
-The live console is a shared demo on sandbox data. The pilot customers' replies were typed by us as a test, so the numbers show the app working, not how real customers behave. Anyone can use the console, so another visitor may have changed a chat or a brand setting.
+The live console is a shared demo on sandbox data. The pilot customers' replies were scripted by us as a test, so the numbers show the app working, not how real customers behave. Anyone can use the console, so another visitor may have changed a chat or a brand setting.
 
 ## What it does
 - **Handles all five failure reasons:** not reachable, address issue, wants it later, refused, cash not ready.
@@ -60,7 +60,7 @@ The live console is a shared demo on sandbox data. The pilot customers' replies 
 - New shipments arrive by polling every 15 minutes, and contact stops at the `MAX_CONTACTS` cap. The webhook receiver is built but not registered with the TMS.
 - Rules cannot know every phrasing. When unsure, the agent asks again, and the read-back is the safety net.
 - The console has one shared password and no limit on sign-in attempts. That suits a public sandbox demo, not a real rollout.
-- Cost per rescue counts AI use only, until a fee per message is set in `MESSAGE_INR`.
+- Cost per rescue shows as not measured until a fee per message is set in `MESSAGE_INR`, or AI is switched on.
 - "Rescued" means the TMS accepted a fix. The parcel still has to be delivered.
 
 ## Test it with your own data
@@ -82,7 +82,7 @@ curl -X POST $APP/api/eval/conversations/CONVERSATION_ID/messages -H "content-ty
 These chats appear in the console under **Test runs** and are left out of the pilot numbers. The agent always answers them: brand settings and **Take over** in the shared console do not affect them.
 
 ### Your own scripted conversations
-Open **Quality**, then **Test your own file**. You get the score, any safety rule broken, and every conversation to open and read, misses first. The page shows the file format. A file of failed deliveries, such as `ndr_events.jsonl`, works too: it shows the first message each customer would get. Nothing is saved and the TMS is not contacted.
+Open **Quality**, then **Test your own file**. You get the score, any safety rule broken, and every conversation to open and read, misses first. The page shows the file format. Nothing is saved and the TMS is not contacted.
 
 ![The Quality page: 300 of 300 sample conversations, with the safety rules and results by action and language.](docs/images/quality.jpg)
 
@@ -117,7 +117,7 @@ Every setting is explained in [.env.example](.env.example).
 ### Tests
 | Command | What it checks |
 |---|---|
-| `python -m pytest` | 220 tests: conversations, and end to end against a fake TMS that fails and loses replies |
+| `python -m pytest` | 257 tests: conversations, and end to end against a fake TMS that fails and loses replies |
 | `python -m evals.run` | The 300 sample conversations and four safety rules |
 | `python scripts/smoke.py [app url]` | 8 customers through a running app, with each result checked in the real TMS sandbox |
 

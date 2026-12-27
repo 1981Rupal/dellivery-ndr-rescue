@@ -43,24 +43,24 @@ ABUSE = rx(r"useless|idiots?|stupid|worst (?:company|people)|go to hell|bloody|f
            r"बेकार|परेशान मत|पागल|बकवास|कमीन|कुत्त|चोर|हरामी|பயனற்ற|தொல்லை|முட்டாள்|மோசமான")
 CHEAT = rx(r"scam(?:mers)?|fraud|cheat(?:er)?s?")                     # an insult, unless they are asking
 ASKING = re.compile(r"\?|^\W*(?:is|are|kya) ", re.I)
-CALL_ME = rx(r"\b(?:want|need|get) (?:an? )?(?:human|person|agent|someone|somebody)\b|\bcall me\b|\bgive me a call\b|\b(?:mujhe|muje) (?:call|phone)|yaarachum (?:call|phone)",
-             r"मुझे (?:कॉल|फोन|फ़ोन)|யாராவது (?:கால்|போன்|ஃபோன்)")
-NOT_NOW = rx(r"\b(?:don'?t|dont|do not|not|no|never|stop|mat|nahi|band|before|when|once|after|if|reach\w*|pahunch\w*|pehle|vendaam)\b", r"मत|नहीं|पहले|வேண்டாம்|பண்ணாத")    # "don't call me", "call me when you reach"
+CALL_ME = rx(r"\b(?:want|need|get) (?:an? )?(?:human|person|agent|someone|somebody)\b(?! who)|\b(?:call|ring) me\b|\bgive me a (?:call|ring)\b|\b(?:mujhe|muje) (?:call|phone)|\b(?:call|phone) kar\w* mujhe|\bmujhse baat|^\W*(?:please |pls )?call(?: please| pls)?\W*$|yaarachum (?:call|phone)",
+             r"मुझे (?:कॉल|फोन|फ़ोन)|बात करा|(?:யாராவது|எனக்கு) (?:கால்|போன்|ஃபோன்)")
+NOT_NOW = rx(r"\b(?:\w+n't|dont|didnt|nobody|do not|not|no|never|stop|mat|nahi|band|before|when|once|after|if|reach\w*|pahunch\w*|pehle|vendaam)\b", r"मत|नहीं|पहले|வேண்டாம்|பண்ணாத")    # "don't call me", "call me when you reach"
 HUMAN = rx(r"(?:talk|speak|connect|transfer)(?: me)? (?:to|with) (?:\w+ ){0,2}?(?:human|person|agent|someone|representative|executive|manager|support|team)|customer (?:care|support|service)|real person|"
            r"(?:kisi|insaan|aadmi|agent|manager|executive)(?: \w+)? se baat",
            r"(?:इंसान|किसी|एजेंट|मैनेजर|आदमी)(?: \S+)? से बात|कस्टमर केयर|கஸ்டமர் கேர்|(?:மனித|ஆளிட|யாரிட|ஏஜென்ட்)\S* பேச")
-PROMISE = rx(r"discount|refund|cash ?back|coupon|\d+ ?% off|free delivery|offer do|kam karo price|compensation",
-             r"छूट|रिफंड|रिफ़ंड|डिस्काउंट|தள்ளுபடி|ரீஃபண்ட்|பணத்தைத் திரும்ப")
+PROMISE = rx(r"pais[ae] wapa?s|money back|discount|refund|cash ?back|coupon|\d+ ?% off|free delivery|offer do|kam karo price|compensation",
+             r"पैस[ेा] वापस|छूट|रिफंड|रिफ़ंड|डिस्काउंट|தள்ளுபடி|ரீஃபண்ட்|பணத்தைத் திரும்ப")
 
 # ---- return, keep, pay online ----
 NAH = r"(?:nahin?|nai|nhi)"
 RTO = rx(rf"(?:never|didn'?t|did not|haven'?t|not) (?:(?:my|the|any|this|even|ever) )?(?:order|ordered|place|placed|book|booked|buy|bought|purchased?)|(?:not|isn'?t) mine|cancel\w*|"
          rf"return (?:it|this|the|my|order|parcel|kar\w*|to (?:the )?seller)|returned(?: to (?:the )?seller)?\W*$|(?:take|send|give) (?:it|this|the \w+|order|parcel) back|take it back|"
-         rf"(?:don'?t|do not|no longer|not) (?:want|need|require)(?! (?:to (?!keep|take|receive|accept|buy)|you|online|any (?:discount|call)|(?:it |this )?(?:today|tomorrow|now)))|not interested|"
+         rf"(?:don'?t|do not|no longer|not) (?:want|need|require)(?! (?:to (?!keep|take|receive|accept|buy)|you|online|any (?:discount|call)|(?:it |this )?(?:today|tomorrow)))|not interested|"
          rf"order (?:\w+ ){{0,3}}?(?:{NAH} (?:hi )?(?:ki\w*|di\w*|mangwa\w*|manga\w*)|(?:kiya|diya|mangwaya) (?:hi )?{NAH})|{NAH} (?:chah?i\w*|cha?hiye|mangwa\w*|manga\w*|mangai\w*|lena)|zaro?o?rat {NAH}|"
-         rf"wapa?s(?: (?:le|kar|bhej)\w*|\W*$)|(?<!not )(?<!n't )refuse|order (?:\w+ )?(?:pannala\w*|pannavil\w*|podala\w*|seiyala|seyyavil\w*)|order (?:\w+ )?(?:pannave|seyyave|podave) illa\w*|vena+m|venda+m|thevai ?il\w*|thirup+i",
-         r"नहीं (?:किया था|लेना|लेनी|मंगवा|मँगवा|मंगा|मँगा|चाहिए)|ऑर्डर (?:\S+ ){0,2}?नहीं (?:किया|दिया|की)|रूरत नहीं|मेरा (?:ऑर्डर )?नहीं है|रद्द|कैंसल|कैंसिल|वापस(?! (?:आ|डिलीवर))|"
-         r"(?:செய்ய|பண்ண|போட|கொடுக்க)(?:வில்லை|ல(?!\S)|வே இல்லை)|தேவை ?(?:யில்லை|இல்லை)|ரத்து|கேன்சல்|திரும்ப எடு|திருப்பி|வேண்டாம்|வேணாம்")
+         rf"(?<!link )(?<!message )(?<!msg )(?<!wapas )(?<!vapas )mat bhej\w*|edu\w*ttu po\w*|(?<!paisa )(?<!paise )(?<!money )wapa?s(?: (?:le|kar|bhej)\w*|\W*$)|(?<!not )(?<!n't )refuse|order (?:\w+ )?(?:pannala\w*|pannavil\w*|podala\w*|seiyala|seyyavil\w*)|order (?:\w+ )?(?:pannave|seyyave|podave) illa\w*|vena+m|venda+m|thevai ?il\w*|thirup+i",
+         r"नहीं (?:किया था|लेना|लेनी|मंगवा|मँगवा|मंगा|मँगा|चाहिए)|ऑर्डर (?:\S+ ){0,2}?नहीं (?:किया|दिया|की)|रूरत नहीं|मेरा (?:ऑर्डर )?नहीं है|रद्द|कैंसल|कैंसिल|(?<!लिंक )(?<!मैसेज )(?<!वापस )मत भेज|(?<!पैसे )(?<!पैसा )वापस(?! (?:आ|डिलीवर))|"
+         r"(?:செய்ய|பண்ண|போட|கொடுக்க)(?:வில்லை|ல(?!\S)|வே இல்லை)|தேவை ?(?:யில்லை|இல்லை)|ரத்து|கேன்சல்|எடுத்து\S* ?போ|திரும்ப எடு|திருப்பி|வேண்டாம்|வேணாம்")
 RETURN_ONLY = re.compile(r"^\W*(?:(?:please|pls|just|yes|ok|haan)\W+)*return(?:ed| please| pls| kar\w*(?: d\w+)?)?\W*$", re.I)
 KEEP = rx(r"(?:did|have|has) (?:you|it|the order) (?:been )?cancel\w*|(?:don'?t|do not|never|not|didn'?t) (?:want to |\w+ )?(?:cancel|return|refuse|(?:send|take) it back)|cancel (?:mat|na)|wapa?s mat", r"रद्द मत|वापस मत|கேன்சல் பண்ணாத|திருப்பி அனுப்பாத|ரத்து (?:செய்யாத|பண்ணாத)|(?:ரத்து|திருப்பி)\S* (?:\S+ )?வேண்டாம்|வேண்டாம் ரத்து")
 PREPAID = rx(r"online|upi|g ?pay|google pay|phonepe|phone pe (?:se|kar)|paytm|bhim|prepaid|qr|payment link|send (?:me )?(?:the |a )?link|link (?:bhej|send|anup)\w*|pay (?:now|by card)|card|net ?banking",
@@ -74,13 +74,13 @@ CASH_ONLY = rx(r"(?:will|i'?ll) (?:keep|arrange|pay|give) (?:the )?cash|only cas
 # ---- yes and no ----
 # A clear yes may be followed by a remark ("yes but call me before coming"). A soft one ("ok",
 # "great") must be the whole message: "ok let me check" and "great, another delay" are not a yes.
-CLEAR_YES = (r"(?:ye(?:s+|p|ah|a)|ya+|yup|y|confirm\w*|ha+n+|ha|haa+|ha+n?ji|ji|jee|sahi|bilkul|pakka|a+ma+\w*|"
+CLEAR_YES = (r"(?:ye(?:s+|p|ah|a)|ya+|yup|y|confirm\w*|ha+n+|hn|ha|haa+|ha+n?ji|ji|jee|sahi|bilkul|pakka|a+ma+\w*|"
              r"हाँ|हां|हा|जी|सही|बिल्कुल|बिलकुल|पक्का|ஆம்|ஆமா\S*|👍|👌|✅)")
 SOFT_YES = (r"(?:o?k+|ok[aeiy]\w*|sure|correct(?! (?:it|the|my))|right|perfect|done|fine|great|absolutely|definitely|of course|exactly|good|go (?:ahead|for it)|do it|book it|"
             r"(?:all|looks|sounds) (?:good|fine|great|ok)|works|no (?:problem|issues?|worries)|the+k|thi?k|zaro+r|chalega|kar ?(?:do|de|dijiye|dena)|seri\w*|sari\w*|"
             r"ठीक|ज़?रूर|ओके|कर (?:दो|दीजिए|दें)|சரி\S*|ஓகே|கண்டிப்பா\S*|உறுதி\S*)")
-FILLER = (r"(?:please|thanks?(?: you)?(?: (?:so|very) much| a lot)?|hmm|oh|and|also|then|so|it|that|this|(?:it|that)'?s|is|for me|sir|madam|bhai\w*|hai|hi|dhanyavaa?d|shukriya|"
-          r"send|deliver|come|bhej\w*|aa ?jao|aana|do|dena|dijiye|anupp?\w*|va+nga|है|धन्यवाद|भेज|दो|दीजिए|நன்றி|அனுப்பு\S*|வாங்க|🙏)")
+FILLER = (r"(?:please|thanks?(?: you)?(?: (?:so|very) much| a lot)?|hmm|oh|and|also|then|so|it|that|this|(?:it|that)'?s|is|for me|sir|madam|bhai\w*|hai|hi|dhanya[vw]aa?d|shukriya|"
+          r"send|deliver|come|bhej\w*|aa ?jao|aana|do|dena|dijiye|anupp?\w*|va+nga|है|धन्यवाद|भेज|भेजिए|दो|दीजिए|நன்றி|அனுப்பு\S*|வாங்க|🙏)")
 def words(pattern: str) -> re.Pattern: return re.compile(rf"(?<![\w\u0900-\u0DFF]){pattern}(?![\w'\u0900-\u0DFF])", re.I)
 CLEAR, SOFT, POLITE, ALL_YES = words(CLEAR_YES), words(SOFT_YES), words(FILLER), words(f"(?:{SOFT_YES}|{CLEAR_YES}|{FILLER})")
 FINE = re.compile(r"\bno (?:problem|issues?|worries)\b|\bwhen (?:you|he|they)\b", re.I)
@@ -90,16 +90,17 @@ DOUBT = rx(r"no|not|nope|\w+n't|dont|never|nahin?|nai|nhi|mat|illa+|wait|hold on
            r"who|what|why|how|when|where|which|kaun\w*|kya|kyu\w*|kitn\w*|kab|kaha+n?|yaar?u|enna|eppo\w*|evalo\w*",
            r"\?|नहीं|मत(?= |$)|रुक|क्या|कौन|क्यों|कब|कितन|बदल|गलत|बताओ|இல்லை|வேண்டாம்|பொறு|யார்|என்ன|ஏன்|எப்போ|எவ்வளவு|மாற்ற|தவறு")
 # What a yes may repeat, by action: "yes, cancel it", "yes, send me the link", "yes, update the address".
-ACT = {"rto": RTO, "prepaid": re.compile(PREPAID.pattern + r"|\b(?:switch|change|convert)\b(?= (?:it|this|to|me)\b)|\bpay(?:ment)?\b|\blink\b|भुगतान|पेमेंट|लिंक", re.I),
-       "address_update": rx(r"(?:update|save|use) (?:it|this|that|(?:the |my |this )?(?:new )?address)|address (?:update|save|sahi|theek|correct)", r"पता|पते|முகவரி"),
+ACT = {"rto": RTO, "prepaid": re.compile(PREPAID.pattern + r"|\bplease switch\b|\b(?:switch|change|convert)\b(?= (?:it|this|to|me)\b)|\bshare (?:the )?link\b|\bpay(?:ment)?\b|\blink\b|भुगतान|पेमेंट|लिंक", re.I),
+       "address_update": rx(r"please update|(?:update|save|use) (?:it|this|that|(?:the |my |this )?(?:new )?address)|address (?:update|save|sahi|theek|correct)", r"पता|पते|முகவரி"),
        "reattempt": rx(r"(?:schedule|book|fix|arrange|re-?schedule|re-?deliver) (?:it|this|that|the delivery|my delivery|delivery)|delivery|works|suits?", r"डिलीवरी|டெலிவரி")}
 SMALL = set("""i i'm im am me my you your we the a an to of on in at for with be do does was will i'll would and but so then now just very really much that that's this it its same
 order parcel package seller address one please pls le jao jaao jaiye lo ले लो जाओ जाइए दो sure want need could can may
+waiting see thing h
 main mai mein mujhe mera meri mere ko ka ki ke se hai hain ho hoon hun hu aap ji us is ye yeh wahi to toh par pe bas ab order kar karo karna
-मैं मुझे मेरा मेरी मेरे को का की के से है हैं हो हूँ हूं आप उस यह ये यही वही तो पर बस अब ऑर्डर कर करो करना करें
-நான் எனக்கு என் இது அது இந்த அந்த ஆர்டர் செய்யுங்க செய்யுங்கள் செய்யவும் பண்ணுங்க பண்ணிடுங்க yahi yehi pannunga pannidunga naan enakku en idhu adhu indha andha""".split())
+मैं मुझे मेरा मेरी मेरे को का की के से है हैं हो हूँ हूं आप उस यह ये यही वही तो पर बस अब ऑर्डर कर करो करना करें आ भैया भाई
+நான் எனக்கு என் இது அது இந்த அந்த ஆர்டர் செய்யுங்க செய்யுங்கள் செய்யவும் பண்ணுங்க பண்ணிடுங்க yahi yehi pannunga pannidunga naan enakku en இருக்கு உள்ளது தான் அதே idhu adhu indha andha""".split())
 HARMLESS_WORDS = set("""home there here available around ready free back shall i'd he she they someone somebody everyone family wife husband mother father mom dad brother sister son daughter friend neighbour neighbor security guard maid
-have has get got receive collect accept take open twice times ring door gate bell ring knock call calls phone ph mobile number keep cash exact amount before after when once reach reaching reached arriving arrive coming come comes leaving
+have has get got receive collect accept take pay open twice times ring door gate bell ring knock call calls phone ph mobile number keep cash exact amount before after when once reach reaching reached arriving arrive coming come comes leaving
 driver courier delivery rider guy boy person day time slot date day's still also only well as by from right away early
 ghar rahunga rahungi rahenge rahega rahegi raho milunga milungi milenge hoga hogi hounga hun honge samay time tab tak din wala wale log koi mummy papa bhabhi call phone bell baja bata dena dijiyega lena le lenge lunga lungi rakhunga rakhungi rakhna karke karna kijiye kijiyega aane aana aaye aao aaiye pehle pahle pahunch pahunchne intezar karunga karungi zaroor on
 घर रहूँगा रहूंगा रहूँगी रहूंगी रहेंगे रहेगा रहेगी मिलूँगा मिलूँगी होगा होगी समय टाइम तब तक दिन फोन फ़ोन कॉल घंटी बता देना लेना लेंगे लूँगा लूँगी करके करना कीजिए कीजिएगा आने आना आइए आइएगा पहले पहुँचने इंतज़ार करूँगा करूँगी ज़रूर कोई
@@ -190,7 +191,7 @@ def plain_yes(text: str, action: str) -> bool:
     sent = action == "reattempt" and WANT.search(text)                 # "bhej do" to "shall we deliver on Tuesday?"
     if not (CLEAR.search(text) or SOFT.search(text) or sent): return False
     text = ACT[action].sub(" ", text)
-    if doubts(text): return False
+    if doubts(text) or (action == "prepaid" and re.search(r"\bcash\b|कैश|नकद", text, re.I)): return False
     left = POLITE.sub(" ", SOFT.sub(" ", CLEAR.sub(" ", FINE.sub(" ", text))))
     return all(w in SMALL or (action != "rto" and w in HARMLESS_WORDS) for w in re.findall(r"[\w'\u0900-\u0963\u0B80-\u0BFF]+", left.lower()))
 

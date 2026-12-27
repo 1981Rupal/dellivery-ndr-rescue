@@ -278,3 +278,34 @@ def test_findings_of_the_second_review(turns, want):
 ])
 def test_asking_for_a_call_reaches_a_person(text, person):
     assert ("human" in nlu.understand(text, NOW.date()).intents) == person
+
+@pytest.mark.parametrize("first, answer, saved", [
+    ("tomorrow evening", "Yes, I'll be waiting", True), ("tomorrow evening", "ok great, see you then", True), ("tomorrow evening", "Yes, I will pay cash", True),
+    ("kal shaam", "haa thik h", True), ("kal shaam", "hn", True), ("कल शाम", "हाँ आ जाइए", True), ("நாளை மாலை", "ஆமாம் சரியா இருக்கு", True),
+    ("can I pay online", "yes please switch", True), ("can I pay online", "yes I will pay cash", False), ("cancel it", "yes, please send it", False),
+    ("நாளை மாலை", "ஆமா வேலை இருக்கு", False), ("tomorrow evening", "yes I am waiting at the hospital", False), ("tomorrow evening", "ok I see", True),
+])
+def test_everyday_yeses(first, answer, saved):
+    assert bool(chat(first, answer)[1].writes) == saved
+
+@pytest.mark.parametrize("text, has, lacks", [
+    ("I don't want it now", "rto", "reattempt"), ("mat bhejo", "rto", "want"), ("எடுத்துட்டு போங்க", "rto", "reattempt"), ("paisa wapas karo pehle", "promise", "rto"),
+    ("link mat bhejo", "", "rto"), ("wapas mat bhejo", "", "rto"), ("kal mat bhejo", "reattempt", "rto"), ("I don't want it today", "reattempt", "rto"),
+    ("someone who can help, please call me", "human", "rto"), ("pls call", "human", "rto"), ("give me a ring", "human", "rto"),
+    ("He didn't call me", "", "human"), ("I want a person who is on time", "", "human"),
+])
+def test_refusals_and_calls(text, has, lacks):
+    i = nlu.understand(text, NOW.date()).intents
+    assert (not has or has in i) and lacks not in i
+
+@pytest.mark.parametrize("text, day", [("mangal ko dopahar mein bhejo", 29), ("budh ko subah", 30), ("weds morning", 30), ("after Tuesday", 30), ("parso ke baad", 31),
+    ("kal ke baad", 30), ("deliver to Mangal Pandey tomorrow", 29)])
+def test_short_and_after_days(text, day):
+    assert nlu.understand(text, NOW.date()).day == date(2026, 12, day)
+
+@pytest.mark.parametrize("before", ["cancel it", "can I pay online", "tomorrow evening"])
+def test_a_late_yes_gets_the_same_question_again(before):
+    s, tms, out = chat(before)
+    for _ in range(2): agent.remind(s, NDR)
+    s.stage, s.outcome, s.needs_ops = "open", None, False                 # as the service does when a late answer comes
+    assert asyncio.run(agent.handle(s, "yes", NDR, tms, None, NOW)) == out[0] and not tms.writes

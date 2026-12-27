@@ -246,7 +246,7 @@ function caseList(r) {
     count.textContent = `Showing ${hits.length} of ${r.total}` + (r.total > r.cases.length ? `. Only the first ${r.cases.length} can be opened here.` : "");
     list.replaceChildren(...hits.map((c) => {
       const said = c.chat.filter((m) => m[0] === "customer").map((m) => m[1]).join(" / ");
-      const d = el("details", {}, el("summary", {}, el("b", { textContent: c.id }), el("span", { textContent: said || (r.kind === "shipments" ? c.chat[0][1] : "No reply from the customer") }),
+      const d = el("details", {}, el("summary", {}, el("b", { textContent: c.id }), el("span", { textContent: said || "No reply from the customer" }),
         c.expected ? el("span", { className: "tag " + (c.ok ? "ok" : "bad"), textContent: c.ok ? "Right" : "Miss" }) : null));
       d.ontoggle = () => {                               // built on first open, as there can be hundreds
         if (!d.open || d.children.length > 1) return;
@@ -257,8 +257,8 @@ function caseList(r) {
     }));
   };
   words.oninput = missed.oninput = draw; draw();
-  return el("section", {}, el("h3", { textContent: r.kind === "shipments" ? "First message for each shipment" : "Every conversation, message by message" }),
-    el("div", { className: "tools" }, words, r.kind === "shipments" ? null : el("label", {}, missed, " Only misses")), count, list);
+  return el("section", {}, el("h3", { textContent: "Every conversation, message by message" }),
+    el("div", { className: "tools" }, words, el("label", {}, missed, " Only misses")), count, list);
 }
 async function drawQuality(text, name) {
   const page = $("quality");
@@ -268,8 +268,7 @@ async function drawQuality(text, name) {
   const tools = el("div", { className: "tools" }, el("button", { className: "btn main", textContent: "Run the 300 samples", onclick: () => drawQuality() }), el("button", { className: "btn", textContent: "Test your own file", onclick: () => file.click() }), file);
   const format = el("details", { className: "small" }, el("summary", { textContent: "File format for your own test" }),
     el("p", { textContent: "One JSON object per line, saved as UTF-8. For conversations, day_offset counts from the day of the first message, and no_reply has an empty customer_turns." }),
-    el("pre", { textContent: '{"customer_turns": ["kal shaam ko bhej do", "haan"], "language": "hinglish", "gold": {"action": "reattempt", "day_offset": 1, "slot": "evening"}}\n{"customer_turns": ["I never ordered this, cancel it", "yes"], "language": "en", "gold": {"action": "rto"}}' }),
-    el("p", { textContent: "A file of failed deliveries, such as ndr_events.jsonl, works too. It needs an awb on each line, and shows the first message each customer would get." }));
+    el("pre", { textContent: '{"customer_turns": ["kal shaam ko bhej do", "haan"], "language": "hinglish", "gold": {"action": "reattempt", "day_offset": 1, "slot": "evening"}}\n{"customer_turns": ["I never ordered this, cancel it", "yes"], "language": "en", "gold": {"action": "rto"}}' }));
   let r, problem;
   try { r = await api("evals", text); } catch (e) { problem = e.message; }
   page.removeAttribute("aria-busy");
@@ -281,12 +280,6 @@ async function drawQuality(text, name) {
     return el("tr", {}, el("td", { textContent: label[k] || k }), el("td", {}, el("div", { className: "meter" }, i)), el("td", { className: "n", textContent: shown }));
   }))));
   const safe = "Nothing is saved, no customer or TMS is contacted, and the inbox does not change.";
-  if (r.kind === "shipments") {
-    page.replaceChildren(el("div", {}, ran("was read"), el("h2", {}, el("em", { textContent: r.total.toLocaleString("en-IN") }), ` shipment${r.total === 1 ? " has" : "s have"} a first message ready.`),
-      el("p", { className: "small", textContent: `This file has failed deliveries but no customer replies, so there is nothing to score. ${safe}` })), tools,
-      el("div", { className: "two" }, bars("By reason", r.reasons, REASON), bars("By language", r.languages, LANGUAGE)), caseList(r), format);
-    return;
-  }
   const note = !name ? "The rules were tuned on these same samples, so expect less on real customers."
     : r.same_as_samples ? "This file is the same as the built-in samples, so the result is the same too. Change a line and test it again to see the result change." : safe;
   page.replaceChildren(el("div", {}, ran(`finished`), el("h2", {}, el("em", { textContent: `${r.passed} of ${r.total}` }), ` conversation${r.total === 1 ? "" : "s"} ended the right way.`),
@@ -309,11 +302,11 @@ function drawResults(m) {
     el("section", {}, el("h3", { textContent: "Against the pilot goals" }), table(["Measure", "Now", "Goal"], [
       row("Median time from failed delivery to first message", late == null ? "No data" : late < 60 ? `${late} min` : `${Math.round(late / 60)} h`, "Under 30 min"),
       row("Median time to resolve", mins == null ? "No data" : mins < 60 ? `${mins} min` : `${(mins / 60).toFixed(1)} h`, "Under 2 h"),
-      row("Cost per rescue (AI and message fees)", m.inr_per_rescue == null ? "No data" : "₹" + m.inr_per_rescue.toFixed(2), "Under ₹10"),
+      row("Cost per rescue (AI and message fees)", m.inr_per_rescue == null ? "Not measured: no fees set" : "₹" + m.inr_per_rescue.toFixed(2), "Under ₹10"),
       row("Rescued, of those contacted", m.rescued_pct == null ? "No data" : m.rescued_pct + "%", "Not set"),
       row("Return cost saved, if delivered", rupees(m.returns_avoided_inr), "Not set"),
       row("Waiting for the ops desk", m.needs_ops, "As few as possible")]),
-      el("p", { className: "small", textContent: "This is sandbox data. The customer replies were typed by us as a test, so these numbers show the app working, not real customer behaviour. Rescued means the TMS accepted a new slot, address or payment switch. A return costs the brand ₹150 to ₹200, so that cost is avoided only if the parcel is then delivered. RTO rate and re-attempt success need delivery results from the TMS. The sandbox's failed deliveries were already days old when we first read them, so time to first message is long here." })),
+      el("p", { className: "small", textContent: "This is sandbox data. The customer replies were scripted by us as a test, so these numbers show the app working, not real customer behaviour. Rescued means the TMS accepted a new slot, address or payment switch. A return costs the brand ₹150 to ₹200, so that cost is avoided only if the parcel is then delivered. RTO rate and re-attempt success need delivery results from the TMS. The sandbox's failed deliveries were already days old when we first read them, so time to first message is long here." })),
     el("div", { className: "two" },
       el("section", {}, el("h3", { textContent: "Rescued by reason" }), table(["Reason", "", "Rescued"], Object.entries(m.by_reason).sort((a, b) => b[1][0] - a[1][0]).map(([k, [n, saved]]) => row(REASON[k] || k, bar(share(saved, n)), `${saved} of ${n}`)))),
       el("section", {}, el("h3", { textContent: "How conversations ended" }), table(["Outcome", "", "Count"], Object.entries(m.outcomes).sort((a, b) => b[1] - a[1]).map(([k, n]) => row(OUTCOME[k] || "Still open", bar(share(n, m.contacted)), n))))));

@@ -21,9 +21,11 @@ MONTHS = [("jan(?:uary)?", "जनवरी|ஜனவரி"), ("feb(?:ruary)?",
           ("nov(?:ember)?", "नवंबर|நவம்பர்"), ("dec(?:ember)?", "दिसंबर|दिसम्बर|டிசம்பர்")]
 WEEKDAYS = [rx(l, n) for l, n in [
     ("monday|mon|som[vw]a+r|thinga[lt]\\w*", "सोमवार|திங்கள்|திங்கட்"), ("tuesday|tues?|mangal[vw]a+r|sevvai", "मंगलवार|செவ்வாய்"),
-    ("wednesday|wed|budh?[vw]a+r|[bp]u(?:dh?|th)an", "बुधवार|புதன்"), ("thursday|thu(?:rs?)?|guru[vw]a+r|brihaspati[vw]a+r|vi?y[ai]+zha[nm]\\w*", "गुरुवार|गुरूवार|बृहस्पतिवार|வியாழ"),
+    ("wednesday|weds?|budh?[vw]a+r|[bp]u(?:dh?|th)an", "बुधवार|புதன்"), ("thursday|thu(?:rs?)?|guru[vw]a+r|brihaspati[vw]a+r|vi?y[ai]+zha[nm]\\w*", "गुरुवार|गुरूवार|बृहस्पतिवार|வியாழ"),
     ("friday|fri|shukra?[vw]a+r|velli", "शुक्रवार|வெள்ளி"), ("saturday|shani[vw]a+r|sani", "शनिवार|சனி"),
     ("sunday|ravi[vw]a+r|it[vw]a+r|nya+yiru", "रविवार|इतवार|ஞாயிற்று|ஞாயிறு")]]
+# "mangal ko", "som ko": the short names, only where "ko" shows a day is meant.
+SHORT = ["som", "mangal", "budh", "guru", "shukra?", "shani", "ravi"]
 COUNT = {w: n for n, words in enumerate(("one ek एक ஒரு", "two do दो இரண்டு ரெண்டு", "three teen तीन மூன்று மூணு"), 1) for w in words.split()}
 N = rf"(\d|{'|'.join(COUNT)})"
 MONTH = "|".join(f"(?P<m{i}>{l}|{n})" for i, (l, n) in enumerate(MONTHS, 1))
@@ -59,10 +61,14 @@ DAYS = [
     (re.compile(r"\b(\d{1,2})\s*(?:tare+kh|tarikh|ko\b|तारीख|को)", re.I), lambda m, t: on(t, int(m[1]))),
     (re.compile(rf"\b(?:in|after)\s+{N}\s*(?:days?|din)\b|(?<!\w){N}\s*(?:days?|din|दिन|நாள்)\w*\s*(?:baad|later|bad|बाद|கழித்து)", re.I),
      lambda m, t: t + timedelta(COUNT.get((m[1] or m[2]).lower()) or int(m[1] or m[2]))),
+    (rx(r"parson? ke baad", r"परसों के बाद"), lambda m, t: t + timedelta(3)),
+    (rx(r"after tomorrow|kal ke baad", r"(?<!\S)कल के बाद"), lambda m, t: t + timedelta(2)),
+    *((re.compile(rf"\bafter (?:{p.pattern})|(?:{p.pattern}) (?:ke baad\b|के बाद)", re.I), lambda m, t, i=i: t + timedelta((i - t.weekday()) % 7 + 1)) for i, p in enumerate(WEEKDAYS)),
     (rx(r"next week|agle hafte|agle week", r"अगले हफ्ते|अगले हफ़्ते|अगले सप्ताह|அடுத்த வாரம்"), lambda m, t: t + timedelta(7)),
     (rx(r"day after(?: tomorrow| tmrw)?|parson?|na+lai(?:k+u)? ma?ru ?na+l", r"परसों|நாளை மறுநாள்|நாளை மறுதினம்|நாளன்னைக்கு|நாளைக்கு மறுநாள்"), lambda m, t: t + timedelta(2)),
     (rx(r"tomorrow|tomm?or+ow?|tmrw|tmr|tmw|kal|kl|na+lai(?:k+u)?", r"(?<!\S)कल|நாளை"), lambda m, t: t + timedelta(1)),
     (rx(r"today|tonight|this(?= (?:morning|afternoon|evening|noon)\b)|aaj|inn?a?ik+u|in[dr]+u", r"(?<!\S)आज|இன்று|இன்னைக்கு|இன்னிக்கு"), lambda m, t: t),
+    *((re.compile(rf"\b{w}(?= ko\b)", re.I), lambda m, t, i=i: t + timedelta((i - t.weekday()) % 7)) for i, w in enumerate(SHORT)),
     *((p, lambda m, t, i=i: t + timedelta((i - t.weekday()) % 7)) for i, p in enumerate(WEEKDAYS)),
 ]
 

@@ -104,6 +104,7 @@ def remind(s: State, ndr: dict) -> str | None:
         s.stage = "closed"
         return None
     if s.reminded:
+        if s.stage == "confirm": s.asked = "again"      # a late "yes" gets this question again
         s.stage, s.outcome, s.needs_ops = "closed", "no_reply", True
         return None
     s.reminded = True
@@ -156,6 +157,7 @@ async def _handle(s: State, text: str, ndr: dict, tms: Tms, llm, now: datetime) 
         return say("ask_change", lang)
 
     if "human" in i: return _handoff(s)
+    if s.asked == "again" and i == {"yes"}: return _slot(s, now) if s.proposal == "reattempt" else _propose(s, s.proposal)
     if s.asked in ADDRESS_STEPS and not _address_parts(s) and nlu.SAME_ADDRESS.search(text) and not nlu.doubts(text) and "address" not in i:
         if u.day: s.draft["day"] = u.day.isoformat()
         if u.slot: s.draft["slot"] = u.slot
