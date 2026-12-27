@@ -10,7 +10,7 @@ from typing import Protocol
 from zoneinfo import ZoneInfo
 
 from . import nlu, privacy
-from .replies import SLOT, T, fmt, say
+from .replies import SLOT, T, fmt, options, say
 
 IST = ZoneInfo("Asia/Kolkata")
 SLOT_CUTOFF = {"morning": 10, "afternoon": 14, "evening": 18}  # latest hour to book the slot today
@@ -72,6 +72,10 @@ def valid_days(now: datetime) -> list[date]:
     return [d for d in days if d.weekday() != 6 and (d != today or now.hour < SLOT_CUTOFF["evening"])]
 
 
+def open_slots(day: date, now: datetime) -> list[str]:
+    return [x for x, hour in SLOT_CUTOFF.items() if day != now.date() or now.hour < hour]
+
+
 def open_conversation(ndr: dict, brand: dict | None = None) -> tuple[State, str]:
     brand = DEFAULT_BRAND | (brand or {})
     s = State(language=first_language(ndr), allowed=brand["allowed_actions"], languages=brand["languages"], tone=brand["tone"], support=brand["support"])
@@ -81,6 +85,7 @@ def open_conversation(ndr: dict, brand: dict | None = None) -> tuple[State, str]
     s.last_agent = say(key, s.language, name=ndr["customer"]["name"].split()[0], brand=ndr["brand"],
                        item=ndr["items"][0]["name"] if ndr.get("items") else "parcel", amount=ndr.get("cod_amount", ""))
     if reason == "ADDRESS_ISSUE": s.asked = "address"
+    if reason in ("CUSTOMER_NOT_REACHABLE", "FUTURE_DELIVERY_REQUESTED"): s.asked = "slot"
     return s, s.last_agent
 
 
@@ -110,7 +115,7 @@ async def _handle(s: State, text: str, ndr: dict, tms: Tms, llm, now: datetime) 
     if u.language in s.languages: s.language = u.language
     lang = s.language
 
-    if "opt_out" not in u.intents: _use_context(s, u, text)
+    if "opt_out" not in u.intents: _use_context(s, u, text, now)
     asks = _asks_status(s, u, text)
     if asks: u.intents, u.confident = {"status"}, True
     if not u.confident and llm:
@@ -204,7 +209,7 @@ def _reaffirms(s: State, u: nlu.Understanding, text: str) -> bool:
     return bool(core) or ("want" in u.intents and s.proposal != "rto")
 
 
-def _use_context(s: State, u: nlu.Understanding, text: str) -> None:
+def _use_context(s: State, u: nlu.Understanding, text: str, now: datetime) -> None:
     """Read a bare answer in the light of the question we just asked."""
     clean = text.strip(" .,।")
     if s.asked == "landmark" and not u.line1 and not u.pincode and not u.landmark:
@@ -215,6 +220,25 @@ def _use_context(s: State, u: nlu.Understanding, text: str) -> None:
         u.intents, u.confident = {"address"}, True
     elif s.asked in ("address", "line1") and not u.intents and len(clean.split()) >= 3 and re.search(r"\d", clean):
         u.line1, u.intents, u.confident = clean, {"address"}, True
+    elif s.asked == "slot": _use_slot_context(s, u, clean, now)
+
+
+def _use_slot_context(s: State, u: nlu.Understanding, clean: str, now: datetime) -> None:
+    """"28" and "anytime" only mean something as answers to "when should we come?"."""
+    days = valid_days(now)
+    number = re.fullmatch(r"(\d{1,2})(?:st|nd|rd|th)?(?: (?:ko|को))?", clean, re.I)
+    if number and not u.intents:
+        ahead = (now.date() + timedelta(i) for i in range(31))   # too far is refused later, with the days we have
+        u.day = next((d for d in ahead if d.day == int(number[1])), None)
+        if not u.day: return
+    elif nlu.ANY.search(clean) and len(clean.split()) <= 6 and u.intents <= {"want", "reattempt"}:
+        day = u.day or (date.fromisoformat(s.draft["day"]) if "day" in s.draft else None)
+        slot = u.slot or s.draft.get("slot")
+        if not day: day = next(d for d in days if not slot or slot in open_slots(d, now))
+        u.day = day
+        if not slot: u.slot = next(iter(open_slots(day, now)), None)
+    else: return
+    u.intents, u.confident = {"reattempt"}, True
 
 
 async def _address(s: State, tms: Tms) -> str:
@@ -250,7 +274,15 @@ def _slot(s: State, now: datetime) -> str:
         if day not in days or late:
             del d["day"]
             return say("bad_day", s.language, days=listed)
-    if "day" not in d or "slot" not in d: return say("ask_slot", s.language, days=listed)
+    if "day" in d and "slot" not in d:          # ask only for what is missing, so they see we heard the rest
+        left = open_slots(day, now)
+        if len(left) > 1: return say("ask_time", s.language, day=fmt(day), slots=options(left, s.language))
+        d["slot"] = left[0]                      # one choice left today: read it back
+    if "slot" in d and "day" not in d:
+        listed = ", ".join(fmt(x) for x in days if d["slot"] in open_slots(x, now))
+        text = say("ask_day", s.language, slot=SLOT[d["slot"]][s.language], days=listed)
+        return text[0].upper() + text[1:]
+    if "day" not in d: return say("ask_slot", s.language, days=listed)
     return _propose(s, "reattempt")
 
 

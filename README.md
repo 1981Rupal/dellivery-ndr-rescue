@@ -101,7 +101,7 @@ Every setting is explained in [.env.example](.env.example).
 ### Tests
 | Command | What it checks |
 |---|---|
-| `python -m pytest` | 86 tests, end to end against a fake TMS that fails and loses replies |
+| `python -m pytest` | 94 tests, end to end against a fake TMS that fails and loses replies |
 | `python -m evals.run` | The 300 sample conversations and four safety rules |
 | `python scripts/smoke.py [app url]` | 8 customers through a running app, with each result checked in the real TMS sandbox |
 
@@ -120,4 +120,5 @@ Every setting is explained in [.env.example](.env.example).
 What checking the AI's work changed:
 - **Probing the real sandbox** showed that a new idempotency key books a second time, which the TMS docs do not mention. The app now reads the shipment before a first booking.
 - **Trying unscripted chats** exposed errors the samples missed. One saved a delivery time inside an address. Another answered "when will I get my order?" with "already recorded". Both are now tests.
+- **Using the live app** showed the agent repeating its full question when a customer gave only a day. It now asks only for what is missing.
 - **Reviewing by hand** led to a full redesign of the first console.

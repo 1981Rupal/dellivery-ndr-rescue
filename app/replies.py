@@ -33,6 +33,16 @@ T: dict[str, dict[str, str]] = {
   "hinglish": "Kis din deliver karein, aur subah, dopahar ya shaam? Available din: {days}.",
   "hi": "किस दिन डिलीवर करें, और सुबह, दोपहर या शाम? उपलब्ध दिन: {days}।",
   "ta": "எந்த நாள் டெலிவரி செய்யலாம், காலை, மதியம் அல்லது மாலை? கிடைக்கும் நாட்கள்: {days}."},
+ "ask_time": {
+  "en": "What time on {day} suits you: {slots}?",
+  "hinglish": "{day} ko kis time aayein: {slots}?",
+  "hi": "{day} को किस समय आएँ: {slots}?",
+  "ta": "{day} அன்று எந்த நேரம் வரலாம்: {slots}?"},
+ "ask_day": {
+  "en": "Which day should we deliver in the {slot}? Available days: {days}.",
+  "hinglish": "{slot} ke time kis din deliver karein? Available din: {days}.",
+  "hi": "{slot} के समय किस दिन डिलीवर करें? उपलब्ध दिन: {days}।",
+  "ta": "{slot} நேரத்தில் எந்த நாள் டெலிவரி செய்யலாம்? கிடைக்கும் நாட்கள்: {days}."},
  "bad_day": {
   "en": "Sorry, we cannot deliver then. Available days: {days}. Which one, and morning, afternoon or evening?",
   "hinglish": "Sorry, us samay delivery nahi ho sakti. Available din: {days}. Kaunsa din, aur subah, dopahar ya shaam?",
@@ -163,6 +173,13 @@ SLOT = {
  "afternoon": {"en": "afternoon", "hinglish": "dopahar", "hi": "दोपहर", "ta": "மதியம்"},
  "evening": {"en": "evening", "hinglish": "shaam", "hi": "शाम", "ta": "மாலை"},
 }
+
+OR = {"en": "or", "hinglish": "ya", "hi": "या", "ta": "அல்லது"}
+
+
+def options(slots: list[str], lang: str) -> str:
+    names = [SLOT[x][lang] for x in slots]
+    return f"{', '.join(names[:-1])} {OR[lang]} {names[-1]}"
 
 
 def fmt(d: date) -> str:

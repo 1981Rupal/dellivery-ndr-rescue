@@ -132,3 +132,25 @@ def test_messy_conversations(reason, turns, want):
 
 def test_street_abuse_closes_politely():
     assert chat("mc bc chor company")[0].outcome == "abuse"
+
+
+@pytest.mark.parametrize("turns, says", [
+    (["tuesday"], "What time on Tue 29 Dec"),                       # the day was heard: ask only for the time
+    (["29"], "What time on Tue 29 Dec"),
+    (["evening"], "Which day should we deliver in the evening?"),
+    (["evening", "tuesday"], "deliver on Tue 29 Dec, evening"),
+    (["tuesday", "anytime"], "deliver on Tue 29 Dec, morning"),
+    (["anytime"], "deliver on Mon 28 Dec, morning"),
+    (["25"], "we cannot deliver then"),
+])
+def test_half_an_answer_is_acknowledged(turns, says):
+    ndr = {"reason_code": "CUSTOMER_NOT_REACHABLE", "brand": "boAt", "customer": {"name": "Asha", "phone": "+919000000000", "preferred_language": "en"},
+           "address": {"line1": "x", "city": "Pune"}}
+    s, _ = agent.open_conversation(ndr)
+    tms = FakeTms()
+    for t in turns: reply = asyncio.run(agent.handle(s, t, ndr, tms, None, NOW))[0]
+    assert says in reply and not s.written                           # nothing is saved without a yes
+
+
+def test_only_open_slots_are_offered_today():
+    assert agent.open_slots(NOW.date(), NOW.replace(hour=11)) == ["afternoon", "evening"]

@@ -47,6 +47,10 @@ WHEN = rx(r"when (?:will|is|can|would|should|do|does|are|am|it)|when\W*$|where(?
           r"how (?:long|many days)|kab|kitne din|kahan? (?:hai|tak|pahuncha)|eppo\w*|enga",
           r"कब|कहाँ|कहां|எப்போ|எப்ப|எங்க")
 
+# "Anytime": leaves the choice to us. Only read as an answer to "when should we come?".
+ANY = rx(r"any ?(?:time|day)|when ?ever|kabhi bhi|koi bhi (?:din|time|samay)|eppo venaalum",
+         r"कभी भी|किसी भी (?:दिन|समय)|कोई भी (?:दिन|समय)|எப்போது வேண்டுமானாலும்|எப்போ வேணாலும்")
+
 DAYS = [
     (2, rx(r"day after(?: tomorrow)?|parso|parson|naalai marunaal", r"परसों|நாளை மறுநாள்|நாளை மறுதினம்|நாளன்னைக்கு")),
     (1, rx(r"tomorrow|tmrw|tmw|kal|naalai|naalaikku", r"कल|நாளை|நாளைக்கு")),
