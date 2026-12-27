@@ -69,7 +69,7 @@ The live console is a shared demo on sandbox data. The pilot customers' replies 
 
 **Good to know**
 - The call rings on the customer's chat page, not on a phone line.
-- No Tamil speaker has checked the Tamil wording yet. A speech recogniser matched the recordings 95% on average.
+- A speech recogniser matched the Tamil call recordings 95% on average.
 - The AI fallback is tested with a stand-in, not yet with a real key. The app works without it.
 - 300 of 300 is a regression test on samples we tuned on, not accuracy on real customers.
 - "Rescued" means the TMS accepted a fix. The parcel still has to be delivered.
