@@ -94,6 +94,10 @@ erDiagram
     string who PK "hashed phone or shipment"
     float at
   }
+  brands {
+    string name PK
+    json settings "tone, actions, languages, support"
+  }
   locks {
     string name PK
     string owner
@@ -118,6 +122,7 @@ erDiagram
 | Locks and rate limit in Postgres | Correct with many copies, no extra service | Slower than Redis; fine at 30 requests a minute |
 | Vercel functions | No server to run | Reminders, retries and polling run every 15 minutes |
 | TMS calls stop after about 25 seconds | The customer is not left waiting | Some writes finish in the background |
+| Brand settings read on every message | A change applies to chats already open | One more database read |
 | Plain JavaScript UI that polls | No build step | Updates arrive in 3 to 5 seconds, not instantly |
 
 ## Privacy and safety

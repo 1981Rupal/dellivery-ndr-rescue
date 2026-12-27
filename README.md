@@ -50,7 +50,7 @@ curl -X POST https://dellivery-ndr-rescue-pi-six.vercel.app/api/eval/conversatio
 ```
 Then read the result in the TMS with `GET /v1/shipments/YOUR_AWB`. The chats also appear in the console when you switch **Pilot** to **Test runs**.
 
-**Your own scripted conversations, on your machine.** Use the same fields as `evals/data/sample_conversations.jsonl`, one JSON object per line:
+**Your own scripted conversations.** In the console, open **Quality**, then **Test your own file**. The page shows the format, the score, every miss, and any safety rule broken. Nothing is saved, and the TMS is not contacted. The same check from a terminal:
 ```bash
 python -m evals.run your_file.jsonl
 ```
@@ -62,10 +62,10 @@ python -m evals.run your_file.jsonl
 | M2 TMS integration | Done: retries, backoff, shared rate limit, pagination, idempotent writes |
 | M3 Conversation agent | Done: all five failure reasons, four languages, read-back, one reminder |
 | M4 Write-back and timeline | Done |
-| M5 Ops console | Done: filters, conversation view, takeover, metrics |
+| M5 Ops console | Done: filters, conversation view, takeover, metrics, reminder and sync buttons |
 | M6 Safety | Done: masking, no promises, STOP |
-| G1 Eval harness, ₹ per rescue | Done. The cost excludes WhatsApp fees until `MESSAGE_INR` is set |
-| G2 Config per brand | Done in `app/brands.json`: tone, allowed actions, languages |
+| G1 Eval harness, ₹ per rescue | Done: runs live on the Quality page, also on an uploaded file. The cost excludes WhatsApp fees until `MESSAGE_INR` is set |
+| G2 Config per brand | Done on the Brands page: tone, allowed actions, languages, support contact. `app/brands.json` holds the starting values |
 | Bonus: pincode serviceability | Done |
 | Bonus: Hindi and Tamil script | Done |
 | Bonus: voice call | Not built |

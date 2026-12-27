@@ -18,4 +18,5 @@ MAX_CONTACTS = int(os.getenv("MAX_CONTACTS", "2000"))  # pilot size cap
 USD_IN, USD_OUT = float(os.getenv("LLM_USD_IN", "4")), float(os.getenv("LLM_USD_OUT", "20"))
 USD_INR = float(os.getenv("USD_INR", "90"))
 MESSAGE_INR = float(os.getenv("MESSAGE_INR", "0"))  # WhatsApp fee per outbound message, if any
+RTO_INR = (150, 200)                                 # what one return costs the brand, from the brief
 BRANDS = json.loads((pathlib.Path(__file__).parent / "brands.json").read_text())

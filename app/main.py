@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from . import config
 from .agent import TmsError
 from .service import RESCUED, Service
-from .store import Store, conversations as C, events as E
+from .store import Store, brands as B, conversations as C, events as E
 
 logging.basicConfig(level=logging.INFO)
 logging.getLogger("httpx").setLevel(logging.WARNING)   # its INFO lines contain URLs with pincodes
@@ -82,6 +82,12 @@ class Sandbox(BaseModel):
     reason: Literal["CUSTOMER_NOT_REACHABLE", "ADDRESS_ISSUE", "FUTURE_DELIVERY_REQUESTED", "CUSTOMER_REFUSED", "COD_NOT_READY"]
     language: Literal["en", "hi", "ta"]
 class Takeover(BaseModel): human: bool
+class Brand(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    tone: Literal["neutral", "warm"]
+    allowed_actions: list[Literal["reattempt", "address_update", "prepaid", "rto"]] = Field(min_length=1)
+    languages: list[Literal["en", "hinglish", "hi", "ta"]] = Field(min_length=1)
+    support: str = Field("", max_length=60, pattern=r"^[\w\s+().,@:-]*$")   # customers will read this
 class Action(BaseModel):
     action: Literal["reattempt", "rto", "prepaid", "resolve"]
     date: str | None = None
@@ -219,11 +225,49 @@ async def sandbox(b: Sandbox, s: Service = Depends(svc)):
 
 @app.get("/api/ops/conversations/{cid}", dependencies=[Depends(ops)])
 async def detail(cid: str, s: Service = Depends(svc)):
-    c = found(s, cid); c.pop("tms_api_key"); c.pop("state")
-    return c | {"events": s.store.timeline(cid)}
+    c = found(s, cid); c.pop("tms_api_key"); state = c.pop("state")
+    return c | {"reminded": state["reminded"]} | {"events": s.store.timeline(cid)}
 
 @app.post("/api/ops/conversations/{cid}/takeover", dependencies=[Depends(ops)])
 async def takeover(cid: str, b: Takeover, s: Service = Depends(svc)): found(s, cid); await s.takeover(cid, b.human); return {"ok": True}
+
+@app.post("/api/ops/conversations/{cid}/remind", dependencies=[Depends(ops)])
+async def remind(cid: str, s: Service = Depends(svc)):
+    found(s, cid)
+    try: await s.remind_now(cid)
+    except PermissionError as e: raise HTTPException(409, str(e))
+    return {"ok": True}
+
+@app.post("/api/ops/sync", dependencies=[Depends(ops)])
+async def sync(s: Service = Depends(svc)):
+    if not config.TMS_API_KEY: raise HTTPException(409, "Set TMS_API_KEY first")
+    try: return await s.sync()
+    except TmsError as e: raise HTTPException(502, f"TMS: {e}")
+
+@app.get("/api/ops/brands", dependencies=[Depends(ops)])
+async def brand_list(s: Service = Depends(svc)):
+    seen = {r["brand"] for r in s.store.run(sa.select(C.c.brand).distinct())}
+    saved = {r["name"] for r in s.store.run(sa.select(B.c.name))}
+    return [{"name": n} | s.brand(n) for n in sorted(seen | saved | set(config.BRANDS), key=str.lower)]
+
+@app.post("/api/ops/brands", dependencies=[Depends(ops)])
+async def brand_save(b: Brand, s: Service = Depends(svc)):
+    s.save_brand(b.name, b.model_dump(exclude={"name"}) | {"support": b.support.strip()})
+    return {"ok": True}
+
+# ---- the eval harness, run live: the samples, or a file the visitor brings ----
+@app.get("/api/ops/evals", dependencies=[Depends(ops)])
+async def evals_samples():
+    from evals import run as evals
+    return await evals.report(evals.DATA.read_text(encoding="utf-8"))
+
+@app.post("/api/ops/evals", dependencies=[Depends(ops)])
+async def evals_upload(request: Request):
+    from evals import run as evals
+    if int(request.headers.get("content-length") or 0) > 2_000_000: raise HTTPException(413, "That file is over 2 MB")
+    try: return await evals.report((await request.body()).decode("utf-8-sig"))
+    except UnicodeDecodeError: raise HTTPException(422, "Save the file as UTF-8 text")
+    except ValueError as e: raise HTTPException(422, str(e))
 
 @app.post("/api/ops/conversations/{cid}/messages", dependencies=[Depends(ops)])
 async def ops_message(cid: str, b: Text, s: Service = Depends(svc)):

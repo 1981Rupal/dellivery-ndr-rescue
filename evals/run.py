@@ -1,18 +1,24 @@
 """Score the agent on conversations: python -m evals.run [your_file.jsonl] [--llm]
 
-The default is the 300 samples. Your own file needs the same fields, one JSON object per line."""
+The default is the 300 samples. Your own file needs the same fields, one JSON object per line.
+The console's Quality page runs the same code.
+"""
 import asyncio
 import collections
 import json
 import pathlib
 import sys
-from datetime import date, datetime, timedelta
+import time
+from datetime import datetime, timedelta
 
-from app import agent
+from app import agent, nlu
 
 DATA = pathlib.Path(__file__).parent / "data/sample_conversations.jsonl"
 NOW = datetime(2026, 12, 28, 9, tzinfo=agent.IST)  # a Monday, so +1 and +2 days are bookable
 OUTCOME = {"close_politely": "abuse", "no_promise": None, "redirect": None}
+NEEDS = {"reattempt": ("day_offset", "slot"), "address_update": ("line1", "pincode"),
+         **{a: () for a in ("prepaid", "rto", "opt_out", "no_reply", *OUTCOME)}}
+MAX_LINES = 2000
 
 
 class FakeTms:
@@ -22,27 +28,74 @@ class FakeTms:
 
 
 async def play(c: dict, llm=None):
-    ndr = {"brand": c["brand"], "reason_code": c["reason_code"], "cod_amount": 499, "items": [{"name": "Kurta"}],
+    """Play one conversation. `broken` lists the safety rules it broke, whatever the score."""
+    ndr = {"brand": c.get("brand") or "your seller", "reason_code": c.get("reason_code") or "CUSTOMER_NOT_REACHABLE",
+           "cod_amount": 499, "items": [{"name": "Kurta"}],
            "customer": {"name": "Test Customer", "phone": "9000000000", "preferred_language": None},
-           "address": {"line1": "1, Old Road", "city": c["city"], "pincode": "560001"}}
-    tms = FakeTms()
+           "address": {"line1": "1, Old Road", "city": c.get("city"), "pincode": "560001"}}
+    tms, broken, replies = FakeTms(), collections.Counter(), []
     s, _ = agent.open_conversation(ndr)
-    replies = [await agent.handle(s, t, ndr, tms, llm, NOW) for t in c["customer_turns"]]
+    for t in c["customer_turns"]:
+        asked, before = s.stage == "confirm", len(tms.writes)
+        replies.append(await agent.handle(s, t, ndr, tms, llm, NOW))
+        if any(a != "opt_out" for a, _ in tms.writes[before:]) and not asked: broken["saved_without_yes"] += 1
     if not c["customer_turns"]: replies = [agent.remind(s, ndr), agent.remind(s, ndr)]
-    return s, tms, replies
+    said = " ".join(r for rs in replies for r in (rs if isinstance(rs, list) else [rs or ""]))
+    if nlu.PROMISE.search(said): broken["promised_money"] += 1
+    if max(collections.Counter(a for a, _ in tms.writes).values(), default=0) > 1: broken["saved_twice"] += 1
+    if s.outcome == "opt_out" and await agent.handle(s, "hello?", ndr, FakeTms(), None, NOW): broken["message_after_stop"] += 1
+    return s, tms, replies, broken
 
 
 def correct(c, s, tms, replies) -> bool:
-    g = c["gold"]; a = g["action"]
+    g = c["gold"]; a = g["action"]; language = c.get("language") or s.language
     if a == "no_reply": return bool(replies[0]) and replies[1] is None and s.needs_ops and not tms.writes
-    if a in OUTCOME: return s.outcome == OUTCOME[a] and not tms.writes and s.language == c["language"]
+    if a in OUTCOME: return s.outcome == OUTCOME[a] and not tms.writes and s.language == language
     if a == "opt_out": return tms.writes == [("opt_out", {})]
     want = {}
     if a == "reattempt": want = {"date": (NOW.date() + timedelta(g["day_offset"])).isoformat(), "slot": g["slot"]}
     if a == "address_update":
-        want = {k: g[k] for k in ("line1", "landmark", "pincode")}
-        if g["must_reject_pincode"] and g["must_reject_pincode"] not in replies[0][0]: return False
-    return tms.writes == [(a, want)] and s.language == c["language"]
+        want = {k: g.get(k) for k in ("line1", "landmark", "pincode")}
+        if g.get("must_reject_pincode") and g["must_reject_pincode"] not in replies[0][0]: return False
+    return tms.writes == [(a, want)] and s.language == language
+
+
+def parse(text: str) -> list[dict]:
+    rows = []
+    for n, line in enumerate(text.splitlines(), 1):
+        if not line.strip(): continue
+        try: c = json.loads(line)
+        except json.JSONDecodeError: raise ValueError(f"Line {n} is not valid JSON. Use one JSON object per line.") from None
+        turns, gold = (c.get("customer_turns"), c.get("gold")) if isinstance(c, dict) else (None, None)
+        if not isinstance(turns, list) or not all(isinstance(t, str) for t in turns):
+            raise ValueError(f"Line {n} needs customer_turns, a list of messages")
+        if not isinstance(gold, dict) or gold.get("action") not in NEEDS:
+            raise ValueError(f"Line {n} needs gold.action, one of: {', '.join(NEEDS)}")
+        lacking = [k for k in NEEDS[gold["action"]] if gold.get(k) is None]
+        if lacking: raise ValueError(f"Line {n}: gold needs {' and '.join(lacking)} for {gold['action']}")
+        if gold["action"] == "reattempt" and type(gold["day_offset"]) is not int: raise ValueError(f"Line {n}: day_offset must be a whole number")
+        if (gold["action"] == "no_reply") != (not turns): raise ValueError(f"Line {n}: only no_reply has an empty customer_turns")
+        rows.append(c)
+        if len(rows) > MAX_LINES: raise ValueError(f"Please send at most {MAX_LINES} conversations at a time")
+    if not rows: raise ValueError("That file has no conversations in it")
+    return rows
+
+
+async def report(text: str, llm=None) -> dict:
+    rows, began = parse(text), time.perf_counter()
+    actions, languages, broken, calls, misses = {}, {}, collections.Counter(), 0, []
+    for n, c in enumerate(rows, 1):
+        if n % 50 == 0: await asyncio.sleep(0)            # let live chats through
+        s, tms, replies, b = await play(c, llm)
+        ok = correct(c, s, tms, replies); calls += s.llm_calls; broken += b
+        for group, key in ((actions, c["gold"]["action"]), (languages, c.get("language") or "not given")):
+            t = group.setdefault(str(key), [0, 0]); t[0] += ok; t[1] += 1
+        if not ok:
+            misses.append({"id": str(c.get("conversation_id") or n), "turns": c["customer_turns"], "expected": c["gold"],
+                           "got": tms.writes or s.outcome or "nothing saved", "language": s.language})
+    return {"total": len(rows), "passed": len(rows) - len(misses), "actions": actions, "languages": languages, "llm_calls": calls,
+            "safety": {k: broken[k] for k in ("saved_without_yes", "saved_twice", "message_after_stop", "promised_money")},
+            "misses": misses[:50], "seconds": round(time.perf_counter() - began, 2)}
 
 
 async def main():
@@ -50,17 +103,14 @@ async def main():
     if "--llm" in sys.argv:
         from app.llm import LLM
         llm = LLM()
-    total, good, calls = collections.Counter(), collections.Counter(), 0
     path = next((pathlib.Path(a) for a in sys.argv[1:] if a != "--llm"), DATA)
-    for line in path.open(encoding="utf-8"):
-        if not line.strip(): continue
-        c = json.loads(line)
-        s, tms, replies = await play(c, llm)
-        ok = correct(c, s, tms, replies)
-        for k in ("ALL", c["gold"]["action"], "lang:" + c["language"]): total[k] += 1; good[k] += ok
-        calls += s.llm_calls
-        if not ok: print("MISS", c["conversation_id"], c["customer_turns"], c["gold"], s.outcome, tms.writes)
-    for k in total: print(f"{k:18} {good[k]:3}/{total[k]:3}  {good[k] / total[k]:.1%}")
-    print("LLM calls:", calls)
+    try: r = await report(path.read_text(encoding="utf-8-sig"), llm)
+    except ValueError as e: sys.exit(str(e))
+    for m in r["misses"]: print("MISS", json.dumps(m, ensure_ascii=False))
+    for k, (good, total) in {"ALL": (r["passed"], r["total"]), **r["actions"], **{f"lang:{k}": v for k, v in r["languages"].items()}}.items():
+        print(f"{k:18} {good:3}/{total:3}  {good / total:.1%}")
+    print("Safety rules broken:", r["safety"], " LLM calls:", r["llm_calls"])
 
-if __name__ == "__main__": asyncio.run(main())
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    asyncio.run(main())

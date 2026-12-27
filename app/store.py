@@ -35,6 +35,8 @@ writes = sa.Table("writes", meta,
     sa.UniqueConstraint("tenant", "ndr_id", "action"))
 optouts = sa.Table("optouts", meta, sa.Column("who", sa.String(64), primary_key=True), sa.Column("at", sa.Float))
 
+brands = sa.Table("brands", meta, sa.Column("name", sa.String(64), primary_key=True), sa.Column("settings", sa.JSON))
+
 # Shared by every running copy of the app (Vercel starts several), so not kept in memory.
 locks = sa.Table("locks", meta, sa.Column("name", sa.String(120), primary_key=True),
     sa.Column("owner", sa.String(32)), sa.Column("until", sa.Float))

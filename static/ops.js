@@ -6,6 +6,8 @@ const LANGUAGE = { en: "English", hinglish: "Hinglish", hi: "Hindi", ta: "Tamil"
 const OUTCOME = { reattempt: "Re-attempt booked", address_update: "Address updated", prepaid: "Switched to prepaid", rto: "Returning to seller", opt_out: "Opted out", abuse: "Closed politely", handoff: "Handed to ops", no_reply: "No reply" };
 const ACTION = { reattempt: "Re-attempt", address_update: "New address", prepaid: "Prepaid switch", rto: "Return", opt_out: "Opt-out" };
 const BRANDS = ["Bewakoof", "boAt", "Bombay Shaving Co", "Lenskart Lite", "Mamaearth", "Plum", "Snitch", "Sugar Cosmetics", "The Souled Store", "Wakefit"];
+const TONE = { neutral: "Plain", warm: "Warm" };
+const GOLD = { ...OUTCOME, reattempt: "Book a re-attempt", address_update: "Update the address", prepaid: "Switch to prepaid", rto: "Return to seller", opt_out: "Opt out", no_reply: "No reply", close_politely: "Close politely", no_promise: "Refuse a discount", redirect: "Bring back on topic" };
 const RESCUED = ["reattempt", "address_update", "prepaid"];
 
 let view = "", offset = 0, current = null, shown = null, drawn = "", sideTab = "facts", page = "inbox";
@@ -21,10 +23,11 @@ const option = (value, text) => el("option", { value, textContent: text });
 const clock = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 const today = (t) => new Date(t * 1000).toDateString() === new Date().toDateString();
 const when = (t) => today(t) ? clock(t) : new Date(t * 1000).toLocaleDateString([], { day: "numeric", month: "short" });
+const rupees = ([low, high]) => `₹${low.toLocaleString("en-IN")} to ₹${high.toLocaleString("en-IN")}`;
 const niceDate = (iso) => new Date(iso + "T00:00").toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
 
 async function api(path, body) {
-  const r = await fetch("/api/ops/" + path, body && { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const r = await fetch("/api/ops/" + path, body && { method: "POST", headers: { "content-type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) });
   if (r.status === 401) location.href = "/login";
   if (!r.ok) {
     const d = await r.json().catch(() => ({}));
@@ -107,7 +110,8 @@ async function drawTalk() {
   else if (human) {
     reply.append(el("input", { className: "field", id: "say", value: typed, required: true, maxLength: 2000, placeholder: "Write to the customer", "aria-label": "Write to the customer", autocomplete: "off" }), el("button", { className: "btn main", textContent: "Send" }));
     reply.onsubmit = async (e) => { e.preventDefault(); const text = $("say").value; $("say").value = ""; if (!(await act("messages", { text }))) $("say").value = text; };
-  } else reply.append(el("p", { textContent: c.needs_ops ? "The agent has stopped here. Take over to write to the customer." : c.stage === "closed" ? "The agent has finished. Take over to write to the customer." : "The agent is replying. Take over to write to the customer yourself." }));
+  } else reply.append(el("p", { textContent: c.needs_ops ? "The agent has stopped here. Take over to write to the customer." : c.stage === "closed" ? "The agent has finished. Take over to write to the customer." : c.replied ? "The agent is replying. Take over to write to the customer yourself." : "Waiting for the customer. Take over to write to them yourself." }),
+    c.stage === "closed" || c.needs_ops ? null : el("button", { className: "btn", disabled: c.reminded, textContent: c.reminded ? "Reminder sent" : "Send the one reminder", onclick: () => act("remind", {}) }));
   $("talk").replaceChildren(
     el("div", { className: "head" },
       el("div", {}, el("button", { className: "btn back", textContent: "Back", onclick: () => $("inbox").classList.remove("reading") }),
@@ -134,6 +138,12 @@ function shipmentNow(c) {
   }
   return now;
 }
+let phoneShownFor = null;     // hidden until asked for: the desk rarely needs the full number
+function phoneFact(phone) {
+  const open = phoneShownFor === current;
+  return el("div", {}, el("dt", { textContent: "Phone" }), el("dd", {}, !phone ? "Not given" : open ? phone : "•••••• " + phone.slice(-4) + " ",
+    phone && !open ? el("button", { className: "link", textContent: "Show", onclick: () => { phoneShownFor = current; drawSide(); } }) : null));
+}
 function drawSide() {
   const c = shown;
   const tab = (key, text) => el("button", { textContent: text, "aria-pressed": sideTab === key, onclick: () => { sideTab = key; drawSide(); } });
@@ -143,7 +153,7 @@ function drawSide() {
   const fact = (k, v, change) => el("div", { className: change ? "changed" : "" }, el("dt", { textContent: k }), el("dd", { textContent: v }), typeof change === "string" ? el("small", { textContent: "Was: " + change }) : null);
   const facts = el("div", { className: "facts" }, el("dl", {},
     fact("Status", now.status, was.next), fact("Next attempt", now.next, was.next), fact("Address", now.address || "Not given", was.address), fact("Payment", now.pay, was.pay),
-    fact("Brand", c.brand), fact("Item", (c.ndr.items || []).map((i) => i.name).join(", ") || "Not given"), fact("Why it failed", c.ndr.courier_remark || REASON[c.reason] || c.reason), fact("Phone", c.ndr.customer.phone || "Not given")));
+    fact("Brand", c.brand), fact("Item", (c.ndr.items || []).map((i) => i.name).join(", ") || "Not given"), fact("Why it failed", c.ndr.courier_remark || REASON[c.reason] || c.reason), phoneFact(c.ndr.customer.phone)));
   if (c.outcome !== "opt_out" && (c.mode === "human" || c.needs_ops)) {
     const date = el("input", { type: "date", className: "field", id: "date", required: true, "aria-label": "Date" });
     const slot = el("select", { className: "field", "aria-label": "Slot" }, option("morning", "Morning"), option("afternoon", "Afternoon"), option("evening", "Evening"));
@@ -173,6 +183,84 @@ function ask(id) {
   return new Promise((done) => (d.onclose = () => done(d.returnValue === "go")));
 }
 
+// ---- headline numbers above the inbox ----
+function drawStrip(m) {
+  const pct = (n) => (m.contacted ? ` (${Math.round((100 * n) / m.contacted)}%)` : "");
+  const mins = m.median_minutes_to_resolve;
+  $("numbers").replaceChildren(...[["Contacted", m.contacted], ["Replied", m.replied + pct(m.replied)], ["Rescued", m.rescued + pct(m.rescued)],
+    ["Median time to resolve", mins == null ? "No data" : mins < 60 ? `${mins} min` : `${(mins / 60).toFixed(1)} h`], ["Return cost saved, if delivered", m.rescued ? rupees(m.returns_avoided_inr) : "₹0"]]
+    .map(([k, v]) => el("div", {}, el("dt", { textContent: k }), el("dd", { textContent: v }))));
+}
+
+// ---- brands ----
+async function drawBrands() {
+  const rows = await api("brands");
+  const box = (row, key, value, label) => {
+    const i = el("input", { type: "checkbox", checked: row[key].includes(value), "aria-label": `${row.name}: ${label}` });
+    i.onchange = () => { row[key] = i.checked ? [...row[key], value] : row[key].filter((x) => x !== value); row.touch(); };
+    return el("td", { className: "tick" }, i);
+  };
+  const actions = Object.entries({ reattempt: "Re-attempt", address_update: "Address", prepaid: "Prepaid", rto: "Return" }), languages = Object.entries(LANGUAGE);
+  const body = rows.map((row) => {
+    const tone = el("select", { className: "field", "aria-label": `${row.name}: tone` }, ...Object.entries(TONE).map(([v, t]) => option(v, t)));
+    const support = el("input", { className: "field", value: row.support, maxLength: 60, placeholder: "Phone or email", "aria-label": `${row.name}: support contact` });
+    const save = el("button", { className: "btn main", textContent: "Save", disabled: true });
+    const note = el("small", { role: "status" });
+    tone.value = row.tone;
+    row.touch = () => { save.disabled = !row.allowed_actions.length || !row.languages.length; note.textContent = save.disabled ? "Keep at least one action and one language" : ""; };
+    tone.onchange = () => { row.tone = tone.value; row.touch(); };
+    support.oninput = () => { row.support = support.value; row.touch(); };
+    save.onclick = async () => {
+      save.disabled = true;
+      const { touch, ...settings } = row;
+      try { await api("brands", settings); note.textContent = "Saved"; }
+      catch (e) { save.disabled = false; note.textContent = support.value && !/^[\w\s+().,@:-]*$/.test(support.value) ? "Use only a phone number or email as the contact" : e.message; }
+    };
+    return el("tr", {}, el("th", { scope: "row", textContent: row.name }), ...actions.map(([v, t]) => box(row, "allowed_actions", v, t)), ...languages.map(([v, t]) => box(row, "languages", v, t)), el("td", {}, tone), el("td", {}, support), el("td", { className: "save" }, save, note));
+  });
+  const head = (t, props = {}) => el("th", { scope: "col", textContent: t, ...props });
+  $("brands").replaceChildren(el("div", {}, el("h2", { textContent: "What the agent may do for each brand" }),
+    el("p", { className: "small", textContent: "Applies from the customer's next message. When a customer asks for something a brand does not allow, the chat goes to the ops desk. The support contact is added to that hand-off message." })),
+    el("section", { className: "scroll" }, el("table", { className: "matrix" }, el("thead", {},
+      el("tr", {}, head("Brand", { rowSpan: 2 }), head("Allowed actions", { colSpan: 4 }), head("Languages", { colSpan: 4 }), head("Tone", { rowSpan: 2 }), head("Support contact", { rowSpan: 2 }), head("", { rowSpan: 2 })),
+      el("tr", {}, ...[...actions, ...languages].map(([, t]) => head(t)))), el("tbody", {}, ...body))));
+}
+
+// ---- quality ----
+const SAFETY = { saved_without_yes: "Saved to the TMS without a yes", saved_twice: "Same change saved twice", message_after_stop: "Messaged after STOP", promised_money: "Promised a discount or refund" };
+function describe(x) {
+  if (typeof x === "string") return GOLD[x] || x;
+  if (Array.isArray(x)) return x.map(([a, d]) => [GOLD[a] || a, ...Object.values(d).filter(Boolean)].join(", ")).join("; ");
+  const { action, ...rest } = x;
+  return [GOLD[action] || action, ...Object.entries(rest).filter(([, v]) => v != null).map(([k, v]) => `${k.replaceAll("_", " ")}: ${v}`)].join(", ");
+}
+async function drawQuality(text, name) {
+  const page = $("quality");
+  page.setAttribute("aria-busy", "true");
+  const file = el("input", { type: "file", accept: ".jsonl,.json,.txt", hidden: true, id: "eval-file" });
+  file.onchange = async () => { if (file.files[0]) drawQuality(await file.files[0].text(), file.files[0].name); };
+  const error = el("p", { className: "error", role: "alert" });
+  const tools = el("div", { className: "tools" }, el("button", { className: "btn main", textContent: "Run the 300 samples", onclick: () => drawQuality() }), el("button", { className: "btn", textContent: "Test your own file", onclick: () => file.click() }), file, error);
+  let r;
+  try { r = await api("evals", text); }
+  catch (e) { error.textContent = `${name}: ${e.message}`; }
+  page.removeAttribute("aria-busy");
+  if (!r) { page.querySelector(".tools") ? page.querySelector(".tools").replaceWith(tools) : page.replaceChildren(tools); return; }
+  const bars = (title, group, label) => el("section", {}, el("h3", { textContent: title }), el("table", {}, el("tbody", {}, ...Object.entries(group).sort((a, b) => b[1][1] - a[1][1]).map(([k, [good, total]]) => {
+    const i = el("i"); i.style.width = (100 * good) / total + "%";
+    return el("tr", {}, el("td", { textContent: label[k] || k }), el("td", {}, el("div", { className: "meter" }, i)), el("td", { className: "n", textContent: `${good} of ${total}` }));
+  }))));
+  const headline = el("h2", {}, el("em", { textContent: `${r.passed} of ${r.total}` }), " conversations ended the right way.");
+  page.replaceChildren(el("div", {}, headline, el("p", { className: "small", textContent: `${name || "Sample conversations"}, run just now in ${r.seconds} s by the rules alone, against a stand-in TMS. ${name ? "" : "The rules were tuned on these same samples, so expect less on real customers."}` })),
+    tools,
+    el("section", {}, el("h3", { textContent: "Safety rules broken" }), el("div", { className: "safety" }, ...Object.entries(r.safety).map(([k, n]) => el("div", { className: n ? "bad" : "" }, el("b", { textContent: n }), SAFETY[k])))),
+    el("div", { className: "two" }, bars("By what should happen", r.actions, GOLD), bars("By language", r.languages, LANGUAGE)),
+    r.misses.length ? el("section", { className: "scroll misses" }, el("h3", { textContent: r.total - r.passed > r.misses.length ? `First ${r.misses.length} of ${r.total - r.passed} misses` : "Misses" }), el("table", {}, el("thead", {}, el("tr", {}, ...["Conversation", "Customer said", "Expected", "Got"].map((t) => el("th", { textContent: t })))),
+      el("tbody", {}, ...r.misses.map((m) => el("tr", {}, el("td", { textContent: m.id }), el("td", { textContent: m.turns.join(" / ") || "Nothing" }), el("td", { textContent: describe(m.expected) }), el("td", { textContent: describe(m.got) })))))) : null,
+    el("details", { className: "small" }, el("summary", { textContent: "File format for your own test" }), el("p", { textContent: "One JSON object per line, saved as UTF-8. day_offset counts from the day of the first message. For no_reply, leave customer_turns empty. Nothing is saved, and no customer or TMS is contacted." }),
+      el("pre", { textContent: '{"customer_turns": ["kal shaam ko bhej do", "haan"], "language": "hinglish", "gold": {"action": "reattempt", "day_offset": 1, "slot": "evening"}}\n{"customer_turns": ["I never ordered this, cancel it", "yes"], "language": "en", "gold": {"action": "rto"}}' })));
+}
+
 // ---- results ----
 function drawResults(m) {
   const mins = m.median_minutes_to_resolve, share = (a, b) => (b ? (100 * a) / b : 0);
@@ -186,8 +274,9 @@ function drawResults(m) {
       row("Median time to resolve", mins == null ? "No data" : mins < 60 ? `${mins} min` : `${(mins / 60).toFixed(1)} h`, "Under 2 h"),
       row("Cost per rescue (AI and message fees)", m.inr_per_rescue == null ? "No data" : "₹" + m.inr_per_rescue.toFixed(2), "Under ₹10"),
       row("Rescued, of those contacted", m.rescued_pct == null ? "No data" : m.rescued_pct + "%", "Not set"),
+      row("Return cost saved, if delivered", rupees(m.returns_avoided_inr), "Not set"),
       row("Waiting for the ops desk", m.needs_ops, "As few as possible")]),
-      el("p", { className: "small", textContent: "Rescued means the TMS accepted a new slot, address or payment switch. RTO rate and re-attempt success need delivery results from the TMS." })),
+      el("p", { className: "small", textContent: "Rescued means the TMS accepted a new slot, address or payment switch. A return costs the brand ₹150 to ₹200, so that cost is avoided only if the parcel is then delivered. RTO rate and re-attempt success need delivery results from the TMS." })),
     el("div", { className: "two" },
       el("section", {}, el("h3", { textContent: "Rescued by reason" }), table(["Reason", "", "Rescued"], Object.entries(m.by_reason).sort((a, b) => b[1][0] - a[1][0]).map(([k, [n, saved]]) => row(REASON[k] || k, bar(share(saved, n)), `${saved} of ${n}`)))),
       el("section", {}, el("h3", { textContent: "How conversations ended" }), table(["Outcome", "", "Count"], Object.entries(m.outcomes).sort((a, b) => b[1] - a[1]).map(([k, n]) => row(OUTCOME[k] || "Still open", bar(share(n, m.contacted)), n))))));
@@ -196,7 +285,7 @@ function drawResults(m) {
 // ---- wiring ----
 async function refresh() {
   await Promise.allSettled([
-    api("metrics").then((m) => { $("ops-count").textContent = m.needs_ops || ""; if (page === "results") drawResults(m); }),
+    api("metrics").then((m) => { $("ops-count").textContent = m.needs_ops || ""; drawStrip(m); if (page === "results") drawResults(m); }),
     ...(page === "inbox" ? [drawList(), drawTalk()] : []),
   ]);
 }
@@ -214,12 +303,24 @@ for (const b of $("views").children) b.onclick = () => {
 for (const b of document.querySelectorAll("[data-page]")) b.onclick = () => {
   page = b.dataset.page;
   for (const x of document.querySelectorAll("[data-page]")) x === b ? x.setAttribute("aria-current", "page") : x.removeAttribute("aria-current");
-  $("inbox").hidden = page !== "inbox"; $("results").hidden = page !== "results";
+  for (const p of ["inbox", "results", "brands", "quality"]) $(p).hidden = page !== p;
+  $("strip").hidden = page !== "inbox";
+  if (page === "brands") drawBrands();
+  if (page === "quality" && !$("quality").children.length) drawQuality();
   refresh();
 };
 $("prev").onclick = () => { offset = Math.max(0, offset - 50); drawList(); };
 $("next").onclick = () => { offset += 50; drawList(); };
 $("logout").onclick = async () => { await fetch("/api/logout", { method: "POST" }); location.href = "/login"; };
+$("sync").onclick = async () => {
+  $("sync").disabled = true; $("sync-note").textContent = "Checking the TMS…";
+  try {
+    const r = await api("sync", {});
+    $("sync-note").textContent = r.new ? `${r.new} new` + (r.finished ? "" : ", more coming") : r.full ? `Pilot limit of ${r.limit} customers reached` : r.finished ? "Nothing new" : "Still checking in the background";
+    await refresh();
+  } catch (e) { $("sync-note").textContent = e.message; }
+  $("sync").disabled = false;
+};
 $("new").onclick = async () => {
   if (!(await ask("new-dialog"))) return;
   $("new").disabled = true; $("new").textContent = "Creating…";

@@ -356,3 +356,85 @@ def test_unfamiliar_datasets_still_work(gap):
         assert [a[1] for a in rig.tms.applied] == ["reattempt"]
         assert (await rig.web.get(f"/api/ops/conversations/{cid}", auth=A)).status_code == 200
     asyncio.run(go())
+
+WHEN = {"en": "so when will i get my order ?", "hinglish": "mera order kab aayega?", "hi": "मेरा ऑर्डर कब आएगा?", "ta": "என் ஆர்டர் எப்போது வரும்?"}
+
+@pytest.mark.parametrize("lang", WHEN)
+def test_when_will_i_get_it(lang):
+    async def go():
+        rig = Rig([ndr(reason="ADDRESS_ISSUE", preferred_language=lang)]); cid, _ = await rig.start()
+        await rig.say(cid, "Flat 9, New Road, near SBI ATM, 411001"); await rig.say(cid, "yes")
+        [r] = await rig.say(cid, WHEN[lang])                      # nothing booked: say so and offer slots
+        assert agent.say("not_booked", lang) in r and agent.fmt(agent.valid_days(datetime.now(agent.IST))[-1]) in r
+        await rig.say(cid, f"{bookable()} evening"); await rig.say(cid, "yes")
+        for q in (WHEN[lang], "huh"):
+            [r] = await rig.say(cid, q)
+            assert agent.SLOT["evening"][rig.svc.store.get(cid)["language"]] in r
+        assert not rig.svc.store.get(cid)["needs_ops"]
+        assert [a[1] for a in rig.tms.applied] == ["address", "reattempt"]
+    asyncio.run(go())
+
+def test_when_works_after_an_ops_booking_and_before_any_answer():
+    async def go():
+        rig = Rig([ndr()]); cid, _ = await rig.start()
+        assert "not booked yet" in (await rig.say(cid, "where is my order"))[0]
+        day = agent.valid_days(datetime.now(agent.IST))[-1]
+        await rig.web.post(f"/api/ops/conversations/{cid}/action", json={"action": "reattempt", "date": day.isoformat(), "slot": "morning"}, auth=A)
+        assert agent.fmt(day) in (await rig.say(cid, "when will it come?"))[0]
+        assert "support team" in (await rig.say(cid, "come on another day, tomorrow evening"))[0] or day == datetime.now(agent.IST).date() + timedelta(1)
+    asyncio.run(go())
+
+def test_silence_after_a_saved_change_keeps_the_rescue(monkeypatch):
+    async def go():
+        rig = Rig([ndr(reason="ADDRESS_ISSUE")]); cid, _ = await rig.start()
+        for t in ("Flat 9, New Road, near SBI ATM, 411001", "yes", "when will it come?"): await rig.say(cid, t)
+        monkeypatch.setattr(config, "REMINDER_MINUTES", -1)
+        for _ in range(3): await rig.svc.remind_due()
+        c = rig.svc.store.get(cid)
+        assert (c["outcome"], c["stage"], c["needs_ops"]) == ("address_update", "closed", False)
+    asyncio.run(go())
+
+def test_brand_settings_saved_in_the_console_apply_to_the_next_message():
+    async def go():
+        rig = Rig([ndr()]); cid, _ = await rig.start()
+        b = {"name": "Plum", "tone": "warm", "allowed_actions": ["reattempt"], "languages": ["en"], "support": "1800 000 000"}
+        assert (await rig.web.post("/api/ops/brands", json=b)).status_code == 401
+        for bad in ({"allowed_actions": []}, {"tone": "rude"}, {"languages": ["fr"]}, {"support": "<b>x</b>"}):
+            assert (await rig.web.post("/api/ops/brands", json=b | bad, auth=A)).status_code == 422
+        for _ in range(2): assert (await rig.web.post("/api/ops/brands", json=b, auth=A)).status_code == 200
+        assert next(x for x in (await rig.web.get("/api/ops/brands", auth=A)).json() if x["name"] == "Plum") == b
+        [r] = await rig.say(cid, "cancel this order")            # returns are off for this brand now
+        assert "1800 000 000" in r and not rig.tms.applied
+    asyncio.run(go())
+
+def test_reminder_button_sends_one_only():
+    async def go():
+        rig = Rig([ndr()]); cid, _ = await rig.start(); p = f"/api/ops/conversations/{cid}"
+        assert [(await rig.web.post(p + "/remind", auth=A)).status_code for _ in range(2)] == [200, 409]
+        assert len((await rig.web.get(f"/api/chat/{cid}")).json()["messages"]) == 2
+        assert (await rig.web.get(p, auth=A)).json()["reminded"]
+    asyncio.run(go())
+
+def test_sync_button_brings_new_shipments_and_respects_the_limit(monkeypatch):
+    async def go():
+        monkeypatch.setattr(config, "TMS_API_KEY", "pilot"); monkeypatch.setattr(config, "MAX_CONTACTS", 5)
+        rig = Rig([ndr(i) for i in range(8)])
+        r = [(await rig.web.post("/api/ops/sync", auth=A)).json() for _ in range(2)]
+        assert [x["new"] for x in r] == [5, 0] and r[1]["full"]
+        assert (await rig.web.get("/api/ops/metrics", auth=A)).json()["returns_avoided_inr"] == [0, 0]
+    asyncio.run(go())
+
+def test_quality_page_runs_samples_and_uploads():
+    async def go():
+        rig = Rig([])
+        assert (await rig.web.get("/api/ops/evals")).status_code == 401
+        r = (await rig.web.get("/api/ops/evals", auth=A)).json()
+        assert r["passed"] == r["total"] == 300 and not any(r["safety"].values())
+        post = lambda text: rig.web.post("/api/ops/evals", content=text.encode(), auth=A)
+        wrong = {"customer_turns": ["tomorrow evening", "yes"], "gold": {"action": "rto"}}
+        r = (await post(json.dumps(wrong))).json()
+        assert (r["passed"], r["total"], r["misses"][0]["id"]) == (0, 1, "1")
+        for bad in ("", "not json", "[1]", '{"gold":{}}', '{"customer_turns":["x"],"gold":{"action":"dance"}}',
+                    '{"customer_turns":["x"],"gold":{"action":"reattempt"}}', '{"customer_turns":[],"gold":{"action":"rto"}}'):
+            x = await post(bad); assert x.status_code == 422 and x.json()["detail"], bad
+    asyncio.run(go())

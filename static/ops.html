@@ -6,12 +6,13 @@
 <header class="bar">
   <span class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8"/></svg></span>
   <h1>NDR Rescue</h1>
-  <nav><button data-page="inbox" aria-current="page">Inbox</button><button data-page="results">Results</button></nav>
+  <nav><button data-page="inbox" aria-current="page">Inbox</button><button data-page="results">Results</button><button data-page="brands">Brands</button><button data-page="quality">Quality</button></nav>
   <span class="grow"></span>
   <button class="btn" id="new">New test shipment</button>
   <button class="quiet" id="logout">Sign out</button>
 </header>
 
+<div class="strip" id="strip"><dl id="numbers"></dl><span class="grow"></span><span id="sync-note" role="status"></span><button class="btn" id="sync">Check for new shipments</button></div>
 <main id="inbox" class="inbox">
   <section class="pane list" aria-label="Conversations">
     <div class="views" id="views" role="group" aria-label="Show">
@@ -38,6 +39,8 @@
 </main>
 
 <main id="results" class="results" hidden></main>
+<main id="brands" class="results wide" hidden></main>
+<main id="quality" class="results" hidden></main>
 
 <dialog id="new-dialog"><form method="dialog" id="new-form">
   <h2>New test shipment</h2>

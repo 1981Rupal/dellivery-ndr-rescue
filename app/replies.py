@@ -135,6 +135,22 @@ T: dict[str, dict[str, str]] = {
  "already_done": {
   "en": "Your request is already recorded. Thank you.", "hinglish": "Aapki request darj ho chuki hai. Dhanyavaad.",
   "hi": "आपका अनुरोध दर्ज हो चुका है। धन्यवाद।", "ta": "உங்கள் கோரிக்கை ஏற்கனவே பதிவாகியுள்ளது. நன்றி."},
+ "status_booked": {
+  "en": "Your delivery is booked for {day}, {slot}. Please keep your phone on.",
+  "hinglish": "Aapki delivery {day}, {slot} ke liye booked hai. Phone on rakhein.",
+  "hi": "आपकी डिलीवरी {day}, {slot} के लिए तय है। कृपया फ़ोन चालू रखें।",
+  "ta": "உங்கள் டெலிவரி {day}, {slot} திட்டமிடப்பட்டுள்ளது. போனை ஆனில் வைக்கவும்."},
+ "not_booked": {
+  "en": "A new delivery is not booked yet.", "hinglish": "Nayi delivery abhi book nahi hui hai.",
+  "hi": "नई डिलीवरी अभी तय नहीं हुई है।", "ta": "புதிய டெலிவரி இன்னும் திட்டமிடப்படவில்லை."},
+ "status_rto": {
+  "en": "This order is going back to the seller, so it will not be delivered.",
+  "hinglish": "Yeh order seller ko wapas ja raha hai, isliye deliver nahi hoga.",
+  "hi": "यह ऑर्डर विक्रेता को वापस जा रहा है, इसलिए डिलीवर नहीं होगा।",
+  "ta": "இந்த ஆர்டர் விற்பனையாளருக்குத் திரும்புகிறது, எனவே டெலிவரி செய்யப்படாது."},
+ "support": {
+  "en": "You can also reach support at {contact}.", "hinglish": "Aap support se yahan bhi baat kar sakte hain: {contact}.",
+  "hi": "आप सपोर्ट से यहाँ भी संपर्क कर सकते हैं: {contact}", "ta": "ஆதரவுக் குழுவை இங்கும் தொடர்பு கொள்ளலாம்: {contact}"},
  "warm": {"en": "Have a lovely day!", "hinglish": "Aapka din shubh ho!", "hi": "आपका दिन शुभ हो!", "ta": "இனிய நாள்!"},
  "reminder": {
   "en": "Reminder: your {brand} order is waiting for your reply so we can deliver it.",

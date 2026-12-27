@@ -1,4 +1,5 @@
 """Orchestrator: joins NDR events, the agent, the TMS and the store."""
+import asyncio
 import hashlib
 import logging
 from dataclasses import asdict
@@ -11,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 
 from . import agent, config
 from .agent import IST, State, TmsError
-from .store import Store, conversations as C, optouts, ts, writes as W
+from .store import Store, brands as B, conversations as C, optouts, ts, writes as W
 from .tms.client import TmsClient
 
 log = logging.getLogger("ndr")
@@ -39,6 +40,16 @@ class Service:
     def tms(self, conv: dict) -> TmsClient: return self.client(conv["tms_api_key"] or config.TMS_API_KEY)
     def chat(self, cid: str): return self.store.lock(f"chat:{cid}")   # one message at a time per chat
 
+    # ---- brand settings: defaults, then brands.json, then what ops saved in the console ----
+    def brand(self, name: str) -> dict:
+        saved = self.store.one(sa.select(B.c.settings).where(B.c.name == name))
+        return agent.DEFAULT_BRAND | config.BRANDS.get(name, {}) | (saved["settings"] if saved else {})
+
+    def save_brand(self, name: str, settings: dict):
+        if self.store.run(B.update().where(B.c.name == name).values(settings=settings)): return
+        try: self.store.run(B.insert().values(name=name, settings=settings))
+        except IntegrityError: self.store.run(B.update().where(B.c.name == name).values(settings=settings))
+
     # ---- conversations ----
     async def start(self, ndr: dict, api_key: str, channel: str) -> tuple[str, list[str]]:
         ndr, tenant = complete(ndr), digest(api_key)[:16]
@@ -51,7 +62,7 @@ class Service:
             cid = self.store.create(state=asdict(s), stage="closed", outcome="opt_out", language="en", needs_ops=False, **base)
             self.store.event(cid, "skipped", why="customer opted out earlier")
             return cid, []
-        s, text = agent.open_conversation(ndr, config.BRANDS.get(ndr["brand"]))
+        s, text = agent.open_conversation(ndr, self.brand(ndr["brand"]))
         cid = self.store.create(state=asdict(s), stage=s.stage, language=s.language, needs_ops=False, **base)
         self.store.event(cid, "ndr", reason=ndr["reason_code"], remark=ndr.get("courier_remark"), attempt=ndr.get("attempt_no"))
         self.store.event(cid, "agent", text=text)
@@ -67,6 +78,8 @@ class Service:
             from .nlu import understand
             stop = "opt_out" in understand(text, datetime.now(IST).date()).intents
             if conv["mode"] == "human" and not stop: return []
+            rules = self.brand(conv["brand"])            # a change in the console applies from the next message
+            s.allowed, s.languages, s.tone, s.support = (rules[k] for k in ("allowed_actions", "languages", "tone", "support"))
             calls = s.llm_calls
             replies = await agent.handle(s, text, conv["ndr"], Port(self, conv), self.llm, datetime.now(IST))
             if s.llm_calls > calls: self.store.event(cid, "llm", note="masked message classified by LLM")
@@ -161,8 +174,14 @@ class Service:
                 if conv["outcome"] in (None, "handoff", "no_reply"):
                     s = State(**conv["state"])
                     s.stage, s.outcome = "closed", w["action"]; s.written.append(w["action"])
+                    self._booked(s, w["action"], w["payload"])
                     self._confirm(conv, w["action"], w["payload"])
                     self._save(conv, s)      # needs_ops stays on: the customer was told a person would call
+
+    @staticmethod
+    def _booked(s: State, action: str, payload: dict):
+        """Remember the slot, so "when will it come?" can be answered later."""
+        if action == "reattempt": s.draft |= {"day": payload["date"], "slot": payload["slot"]}
 
     def _confirm(self, conv: dict, action: str, payload: dict):
         """Tell the customer about a change they did not see happen in the chat."""
@@ -195,6 +214,7 @@ class Service:
             if action != "resolve":
                 if action not in s.written: self._confirm(conv, action, payload)   # a second click sends nothing
                 s.outcome = action; s.written.append(action)
+                self._booked(s, action, payload)
             self.store.event(cid, "ops_resolved", action=action)
             self._save(conv, s)
 
@@ -217,6 +237,24 @@ class Service:
         async for ndr in self.client(config.TMS_API_KEY).open_ndrs(pause=4):
             await self.ingest(ndr)
             if self._full(): return
+
+    async def sync(self, seconds: float = 50) -> dict:
+        """The console's button: poll now, for a bounded time. The schedule does the rest."""
+        count = sa.select(sa.func.count().label("n")).where(C.c.channel == "pilot")
+        before, finished = self.store.one(count)["n"], True
+        try:
+            async with asyncio.timeout(seconds): await self.poll()
+        except TimeoutError: finished = False
+        return {"new": self.store.one(count)["n"] - before, "finished": finished, "full": self._full(), "limit": config.MAX_CONTACTS}
+
+    async def remind_now(self, cid: str):
+        async with self.chat(cid):
+            conv = self.store.get(cid); s = State(**conv["state"])
+            if conv["stage"] == "closed" or conv["mode"] != "bot": raise PermissionError("This chat is not waiting for the customer")
+            if s.reminded: raise PermissionError("The one reminder was already sent")
+            if self.opted_out(conv["tenant"], conv["ndr"], conv["channel"]): raise PermissionError("Customer opted out")
+            self.store.event(cid, "agent", text=agent.remind(s, conv["ndr"]), reminder=True)
+            self._save(conv, s)
 
     async def remind_due(self):
         due = ts() - config.REMINDER_MINUTES * 60
@@ -246,7 +284,8 @@ class Service:
         return {"contacted": n, "replied": sum(r["replied"] for r in rows), "resolved": len(times), "rescued": saved,
                 "rescued_pct": round(100 * saved / n, 1) if n else None, "needs_ops": sum(r["needs_ops"] for r in rows),
                 "median_minutes_to_resolve": round(median(times) / 60, 1) if times else None,
-                "inr_per_rescue": round(cost / saved, 2) if saved else None, "by_reason": by, "outcomes": outcomes}
+                "inr_per_rescue": round(cost / saved, 2) if saved else None, "by_reason": by, "outcomes": outcomes,
+                "returns_avoided_inr": [saved * x for x in config.RTO_INR]}
 
 
 class Port:

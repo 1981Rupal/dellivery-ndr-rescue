@@ -18,7 +18,7 @@ MAX_CONFUSED, MAX_BAD_PINCODES = 3, 3
 
 
 DEFAULT_BRAND = {"allowed_actions": ["reattempt", "address_update", "prepaid", "rto"],
-                 "languages": ["en", "hinglish", "hi", "ta"], "tone": "neutral"}
+                 "languages": ["en", "hinglish", "hi", "ta"], "tone": "neutral", "support": ""}
 
 
 class TmsError(Exception):
@@ -52,6 +52,7 @@ class State:
     languages: list[str] = field(default_factory=lambda: ["en", "hinglish", "hi", "ta"])
     tone: str = "neutral"            # neutral | warm
     llm_calls: int = 0
+    support: str = ""                # contact added to hand-off messages
     llm_tokens: list[int] = field(default_factory=lambda: [0, 0])
 
 
@@ -73,7 +74,7 @@ def valid_days(now: datetime) -> list[date]:
 
 def open_conversation(ndr: dict, brand: dict | None = None) -> tuple[State, str]:
     brand = DEFAULT_BRAND | (brand or {})
-    s = State(language=first_language(ndr), allowed=brand["allowed_actions"], languages=brand["languages"], tone=brand["tone"])
+    s = State(language=first_language(ndr), allowed=brand["allowed_actions"], languages=brand["languages"], tone=brand["tone"], support=brand["support"])
     if s.language not in s.languages: s.language = s.languages[0]
     reason = ndr["reason_code"]
     key = f"open_{reason}" if f"open_{reason}" in T else "open_CUSTOMER_NOT_REACHABLE"
@@ -86,6 +87,9 @@ def open_conversation(ndr: dict, brand: dict | None = None) -> tuple[State, str]
 def remind(s: State, ndr: dict) -> str | None:
     """Exactly one reminder; the second silence goes to the ops desk."""
     if s.stage == "closed": return None
+    if s.reminded and s.written:      # something is already saved: silence does not undo it
+        s.stage = "closed"
+        return None
     if s.reminded:
         s.stage, s.outcome, s.needs_ops = "closed", "no_reply", True
         return None
@@ -107,6 +111,8 @@ async def _handle(s: State, text: str, ndr: dict, tms: Tms, llm, now: datetime) 
     lang = s.language
 
     if "opt_out" not in u.intents: _use_context(s, u, text)
+    asks = _asks_status(s, u, text)
+    if asks: u.intents, u.confident = {"status"}, True
     if not u.confident and llm:
         known = (ndr["customer"]["name"], ndr["customer"]["phone"], ndr["address"]["line1"],
                  s.draft.get("line1"), s.draft.get("landmark"), u.line1, u.landmark)
@@ -129,13 +135,16 @@ async def _handle(s: State, text: str, ndr: dict, tms: Tms, llm, now: datetime) 
         first_slot = "reattempt" in i and s.outcome in ("address_update", "prepaid") and "reattempt" not in s.written
         # Cancelling a booked slot cannot double-book anyone, so it needs no person.
         cancel = i & {"rto", "reattempt", "address"} == {"rto"} and s.outcome in ("reattempt", "address_update")
-        if not first_slot and not cancel: return _after_close(s, u)
+        if not first_slot and not cancel: return _after_close(s, u, now)
 
     if s.stage == "confirm" and (i == {"yes"} or _reaffirms(s, u, text)): return await _execute(s, ndr, tms, now)
     if s.stage == "confirm" and i == {"no"}:
         s.stage, s.asked = "open", "address" if s.proposal == "address_update" else None
         return say("ask_change", lang)
 
+    if "status" in i:
+        question = await _next_question(s, ndr, tms, now)
+        return question if s.stage == "confirm" else say("not_booked", lang) + " " + question
     if i & {"address", "reattempt", "prepaid", "rto"}: s.confused = 0
     if "address" in i:
         for k in ("line1", "landmark", "pincode"):
@@ -157,7 +166,7 @@ async def _handle(s: State, text: str, ndr: dict, tms: Tms, llm, now: datetime) 
         return say("no_promise", lang)
     if "abuse" in i:
         s.stage, s.outcome, s.needs_ops = "closed", "abuse", True
-        return say("close_politely", lang)
+        return say("close_politely", lang) + _support(s)
     if i & {"want", "yes"}:
         if s.asked == "address": return await _address(s, tms)
         if ndr["reason_code"] == "CUSTOMER_REFUSED" and "want" not in i: return say("ask_keep", lang)
@@ -165,11 +174,23 @@ async def _handle(s: State, text: str, ndr: dict, tms: Tms, llm, now: datetime) 
 
     s.confused += 1
     if s.confused >= MAX_CONFUSED: return _handoff(s)
-    if s.stage == "confirm": question = _readback(s)
-    elif s.asked == "address": question = await _address(s, tms)
-    elif ndr["reason_code"] == "CUSTOMER_REFUSED": question = say("ask_keep", lang)
-    else: question = _slot(s, now)
-    return say("redirect", lang, brand=ndr["brand"]) + " " + question
+    return say("redirect", lang, brand=ndr["brand"]) + " " + await _next_question(s, ndr, tms, now)
+
+
+async def _next_question(s: State, ndr: dict, tms: Tms, now: datetime) -> str:
+    """Where we were, so an aside does not lose the thread."""
+    if s.stage == "confirm": return _readback(s)
+    if s.asked in ("address", "line1", "landmark"): return await _address(s, tms)
+    if ndr["reason_code"] == "CUSTOMER_REFUSED": return say("ask_keep", s.language)
+    return _slot(s, now)
+
+
+def _asks_status(s: State, u: nlu.Understanding, text: str) -> bool:
+    if not nlu.WHEN.search(text): return False
+    if u.intents <= {"want", "yes"}: return True
+    # "Kal kab aaoge?" after booking tomorrow asks about that slot; it does not change it.
+    return (s.stage == "closed" and s.outcome == "reattempt" and u.intents <= {"want", "yes", "reattempt"}
+            and (not u.day or u.day.isoformat() == s.draft.get("day")) and (not u.slot or u.slot == s.draft.get("slot")))
 
 
 def _reaffirms(s: State, u: nlu.Understanding, text: str) -> bool:
@@ -277,12 +298,26 @@ async def _execute(s: State, ndr: dict, tms: Tms, now: datetime) -> str:
 
 def _handoff(s: State) -> str:
     s.stage, s.outcome, s.needs_ops = "closed", "handoff", True
-    return say("handoff", s.language)
+    return say("handoff", s.language) + _support(s)
 
 
-def _after_close(s: State, u: nlu.Understanding) -> str:
+def _support(s: State) -> str:
+    return " " + say("support", s.language, contact=s.support) if s.support else ""
+
+
+def _after_close(s: State, u: nlu.Understanding, now: datetime) -> str:
     """A change after a write is a human's call: couriers are penalised for double bookings."""
     if u.intents & {"address", "reattempt", "prepaid", "rto", "no"}:
         s.needs_ops = True
-        return say("handoff", s.language)
+        return say("handoff", s.language) + _support(s)
+    if not u.intents or u.intents & {"status", "want"}:      # a question, or unclear: say where things stand
+        d = s.draft
+        if s.outcome == "reattempt" and d.get("day") and d.get("slot"):
+            return say("status_booked", s.language, day=fmt(date.fromisoformat(d["day"])), slot=SLOT[d["slot"]][s.language])
+        if s.outcome == "rto":
+            if "want" not in u.intents: return say("status_rto", s.language)
+            s.needs_ops = True                               # they changed their mind: a person decides
+            return say("handoff", s.language) + _support(s)
+        if s.outcome in ("address_update", "prepaid") and "reattempt" not in s.written and "reattempt" in s.allowed:
+            return say("not_booked", s.language) + " " + _slot(s, now)
     return say("already_done" if s.outcome in ("reattempt", "address_update", "prepaid", "rto") else "handoff", s.language)

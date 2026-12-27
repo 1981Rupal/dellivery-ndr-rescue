@@ -42,6 +42,11 @@ WANT = rx(r"yes i want|i want it|i still want|chahiye|send it|deliver|re-?delive
 OFF_TOPIC = rx(r"match|cricket|score|weather|movie|news|joke|recommend|who won|kaun jeeta|mausam",
                r"मैच|क्रिकेट|मौसम|மேட்ச்|கிரிக்கெட்|வானிலை")
 
+# "When will I get my order?": a question about the delivery, not a request for a slot.
+WHEN = rx(r"when (?:will|is|can|would|should|do|does|are|am|it)|when\W*$|where(?:'?s| is) (?:my|the)|track\w*|(?:order|delivery|parcel) status|status of|"
+          r"how (?:long|many days)|kab|kitne din|kahan? (?:hai|tak|pahuncha)|eppo\w*|enga",
+          r"कब|कहाँ|कहां|எப்போ|எப்ப|எங்க")
+
 DAYS = [
     (2, rx(r"day after(?: tomorrow)?|parso|parson|naalai marunaal", r"परसों|நாளை மறுநாள்|நாளை மறுதினம்|நாளன்னைக்கு")),
     (1, rx(r"tomorrow|tmrw|tmw|kal|naalai|naalaikku", r"कल|நாளை|நாளைக்கு")),
