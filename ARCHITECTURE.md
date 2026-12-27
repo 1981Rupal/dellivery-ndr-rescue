@@ -1,77 +1,128 @@
 # Architecture
 
-## Diagram
+One Python app (FastAPI) and one Postgres database. Three ideas shape everything else:
+
+1. **Code decides, AI only reads.** Rules and a small state machine choose every action. AI may help to understand a message, but it cannot write to a customer or to the TMS.
+2. **Save the intent, then act.** Every TMS change is recorded in our database first, so a crash or a lost reply can be finished safely.
+3. **Nothing important lives in memory.** Vercel runs many short-lived copies of the app, so locks, limits and chat state are all in the database.
+
+## System diagram
 ```mermaid
 flowchart LR
-  TMS[(Dellivery TMS)]
-  subgraph App["FastAPI app (Vercel functions)"]
-    Main["main.py<br/>routes, sign-in, test hooks"]
+  Customer["Customer chat<br/>/c/id"]
+  Ops["Ops console<br/>/ops"]
+  Judge["Test hooks<br/>/api/eval"]
+  Cron["Schedule<br/>every 15 min"]
+  subgraph App["FastAPI app on Vercel, Singapore"]
+    Main["main.py<br/>routes and sign-in"]
     Svc["service.py<br/>orchestrator"]
     Agent["agent.py<br/>state machine"]
     NLU["nlu.py<br/>rules, always first"]
-    Mask["privacy.py<br/>masking"]
-    LLM["llm.py<br/>classifier"]
+    LLM["privacy.py, then llm.py<br/>mask, then classify"]
     Client["tms/<br/>rate limit, retries, keys"]
   end
-  DB[(Postgres on Neon)]
-  Customer["Customer chat /c/id"] <--> Main
-  Ops["Ops console /ops"] <--> Main
-  Cron["Schedule, every 15 min"] --> Main
-  Main --> Svc --> Agent --> NLU
-  Agent -. "only if rules are unsure" .-> Mask --> LLM --> Claude[Claude API]
-  Svc --> Client <--> TMS
-  TMS -. "webhook, if registered" .-> Main
-  Svc <--> DB
-  Client <-- "shared rate limit" --> DB
+  DB[("Postgres<br/>on Neon")]
+  TMS[("Dellivery TMS")]
+  Claude["Claude API"]
+  Customer --> Main
+  Ops --> Main
+  Judge --> Main
+  Cron --> Main
+  Main --> Svc
+  Svc --> Agent
+  Svc --> DB
+  Svc --> Client
+  Agent --> NLU
+  Agent -. "only if the rules are unsure" .-> LLM
+  LLM -.-> Claude
+  Client --> TMS
+  Client --> DB
 ```
 
-## A re-attempt, when the TMS loses its reply
-```mermaid
-sequenceDiagram
-  participant C as Customer
-  participant A as Agent
-  participant D as Postgres
-  participant T as TMS
-  C->>A: parso shaam ko bhej do
-  A->>C: Confirm karein: Mon 28 Dec, shaam. Sahi hai?
-  C->>A: haan
-  A->>T: read shipment (already booked?)
-  A->>D: save write as pending, unique per NDR and action
-  A->>T: book, Idempotency-Key K
-  T--xA: booked, but the reply is lost
-  A->>T: retry, same key K
-  T->>A: same result, no second booking
-  A->>D: mark done, add to timeline
-  A->>C: Ho gaya
-```
-If every retry fails, the customer is told that a person will follow up, never "done". The scheduled job retries later with the same key.
+| File | Its one job |
+|---|---|
+| [app/main.py](app/main.py) | Routes, sign-in, test hooks |
+| [app/service.py](app/service.py) | Joins the agent, TMS and database. Write-backs, takeover, reminders, polling, metrics |
+| [app/agent.py](app/agent.py) | Decides the next step. Knows nothing about HTTP or the database |
+| [app/nlu.py](app/nlu.py) | Finds the intent, day, slot and address in four languages |
+| [app/replies.py](app/replies.py) | Every sentence a customer can receive |
+| [app/llm.py](app/llm.py), [app/privacy.py](app/privacy.py) | Optional AI fallback, and the masking in front of it |
+| [app/tms/](app/tms) | The only code that calls the TMS |
+| [app/store.py](app/store.py) | Tables, locks |
+| [evals/run.py](evals/run.py) | Scores conversations, for both the terminal and the Quality page |
 
-## Conversation states
+## What happens to one message
+1. The chat is locked, so two quick messages are handled in order.
+2. The message is saved to the timeline.
+3. The rules read it. If they are unsure and an AI key is set, a masked copy goes to Claude, which returns only a category, a day and a slot.
+4. The state machine picks the next step: ask, read back, save, close or hand over.
+5. A "yes" to a read-back triggers the TMS write. The customer hears "done" only after the TMS accepts it.
+
 ```mermaid
 stateDiagram-v2
   [*] --> open
-  open --> confirm: slot, address, prepaid or return understood
-  confirm --> open: "no", or a new detail
-  confirm --> closed: "yes" and the TMS accepts
-  open --> closed: STOP, abuse, no reply, or 3 misunderstandings
-  confirm --> closed: STOP, or the TMS does not accept
+  open --> confirm: a clear request
+  confirm --> open: no, or a new detail
+  confirm --> closed: yes, and the TMS accepts
+  confirm --> closed: the TMS does not accept, ops take over
+  open --> closed: STOP, abuse, silence or 3 misunderstandings
+  closed --> open: address or payment fixed, slot still needed
+  closed --> confirm: customer cancels after booking
 ```
+Moving a slot that is already booked goes to ops, because the TMS would add a second booking.
+
+## Never booking twice
+The TMS fails at random, sometimes after it has already saved the change. Testing showed three things:
+- The same idempotency key replays the first answer.
+- A **new** key books again.
+- Conflicting changes are accepted, such as a re-attempt after a return.
+
+So there are four guards:
+
+| Guard | Stops |
+|---|---|
+| A unique row per shipment failure and action, saved before the call | Two chats, two clicks or two copies of the app booking the same thing |
+| A key calculated from the change itself | A retry counting as a new booking, even after a crash |
+| Reading the shipment before a first booking or return | A repeat of something booked by ops elsewhere, or before our database was lost |
+| Retrying later in the background with the same key | A booking left half done |
+
+```mermaid
+sequenceDiagram
+  participant C as Customer
+  participant A as App
+  participant D as Database
+  participant T as TMS
+  C->>A: parso shaam ko bhej do
+  A->>C: Confirm karein: Tue 29 Dec, shaam. Sahi hai?
+  C->>A: haan
+  A->>T: Read the shipment. Already booked?
+  T->>A: No
+  A->>D: Save the change as pending, with key K
+  A->>T: Book it, key K
+  T--xA: Booked, but the reply is lost
+  A->>T: Try again, same key K
+  T->>A: Same booking, not a second one
+  A->>D: Mark as done
+  A->>C: Ho gaya
+```
+Attempts stop after about 25 seconds, so the customer is not left waiting. They are told that a person will follow up, never "done". The schedule tries again later, and the customer is told if it works.
 
 ## Data model
 ```mermaid
 erDiagram
-  conversations ||--o{ events : "timeline"
-  conversations ||--o{ writes : "TMS writes"
+  conversations ||--o{ events : "has a timeline of"
+  conversations ||--o{ writes : "makes"
   conversations {
     string id PK "random, also the chat link"
     string channel "pilot or eval"
     string tenant "hash of the TMS key"
     string awb
     string ndr_id
-    json ndr "event as received"
-    json state "agent state"
-    string stage "open, confirm, closed"
-    string outcome
+    string brand
+    json ndr "the failure as first reported"
+    json state "the agent's memory"
+    string stage "open, confirm or closed"
+    string outcome "for example reattempt or handoff"
     string mode "bot or human"
     bool needs_ops
   }
@@ -79,53 +130,72 @@ erDiagram
     int id PK
     string conversation_id
     float at
-    string kind "customer, agent, ops, tms_ok, ..."
+    string kind "customer, agent, ops, tms_ok and others"
     json data
   }
   writes {
-    string key PK "idempotency key"
+    string key PK "the idempotency key"
     string tenant
     string ndr_id
     string action "unique with tenant and ndr_id"
     json payload
-    string status "pending, done, rejected"
+    string status "pending, done or rejected"
+  }
+  brands {
+    string name PK
+    json settings "actions, languages, tone, contact"
   }
   optouts {
     string who PK "hashed phone or shipment"
     float at
   }
-  brands {
-    string name PK
-    json settings "tone, actions, languages, support"
-  }
   locks {
     string name PK
     string owner
-    float until "lease, so a crash frees it"
+    float until "expires, so a crash frees it"
   }
   rates {
     string name PK "hash of the TMS key"
-    json stamps "last minute of requests"
-    int version "compare-and-swap"
+    json stamps "requests in the last minute"
+    int version "stops two copies taking one place"
   }
 ```
-`events` is append-only. It is both the chat history and the audit trail.
+- **`events` is only ever added to.** It is the chat history and the audit trail in one.
+- **The shipment panel** is the first report plus every change the TMS has accepted since.
+- **Test chats** use the caller's TMS key, stored with the conversation so it survives a restart. They are left out of the numbers.
 
-## Trade-offs
-| Choice | Gained | Given up |
-|---|---|---|
-| Rules first, LLM only when unsure | Free, instant, private, testable | Unusual phrasing needs the LLM or a person |
-| LLM classifies and never writes | Cannot promise a refund or act on a prompt injection | Replies are fixed text and less chatty |
-| A "yes" is needed before every write | Misunderstandings are caught before a courier moves | One more message |
-| One write per NDR and action | No double booking | Moving a booked slot needs a person, because the TMS adds a second booking |
-| Read the shipment before a first booking | Safe even if our database is lost | One more TMS request |
-| Locks and rate limit in Postgres | Correct with many copies, no extra service | Slower than Redis; fine at 30 requests a minute |
-| Vercel functions | No server to run | Reminders, retries and polling run every 15 minutes |
-| TMS calls stop after about 25 seconds | The customer is not left waiting | Some writes finish in the background |
-| Brand settings read on every message | A change applies to chats already open | One more database read |
-| Plain JavaScript UI that polls | No build step | Updates arrive in 3 to 5 seconds, not instantly |
+## When things go wrong
+| Problem | What happens |
+|---|---|
+| TMS returns 429 or 500, or times out | Up to 6 attempts with growing waits, and the same key each time |
+| Many chats at once | One shared limit of 30 requests a minute per TMS key, kept in the database |
+| The app crashes while handling a chat | The lock expires after 2 minutes and the next message carries on |
+| The webhook and the poll bring the same shipment | A lock makes sure the customer is contacted once |
+| The AI is slow, fails or is not set up | The agent asks again, then hands over |
+| A shipment has missing fields or a new brand or reason | Gaps are filled with safe defaults and the chat still starts |
 
 ## Privacy and safety
-- Names, phones, addresses and pincodes are masked before any LLM call and kept out of logs. The database holds them because the desk needs them.
-- STOP is matched by rules before the LLM. It also blocks ops from messaging. Pilot customers are suppressed by hashed phone, test conversations per shipment, because every generated sandbox NDR has the same phone.
-- Eval conversations store the caller's TMS key so they survive a restart. They are left out of the metrics.
+- **Before AI:** names, phones, addresses and pincodes are masked. They are kept out of our logs too. The database holds them, because the desk needs them.
+- **STOP** is matched by rules before anything else, and also blocks ops from writing. Pilot customers are blocked by phone number, stored as a hash. Test chats are blocked per shipment, because every generated sandbox shipment has the same phone number.
+- **No promises:** replies are fixed text, so neither a clever message nor a wrong AI answer can produce a discount.
+- **Access:** the console needs a password and hides phone numbers until asked. The scheduled job needs a secret.
+
+## Trade-offs
+| We chose | We gained | We gave up |
+|---|---|---|
+| Rules first, AI only when unsure | Free, instant, private, testable | Unusual phrasing needs AI or a person |
+| Fixed replies | No invented promises | A less natural chat |
+| A "yes" before every change | Mistakes are caught before a courier moves | One more message |
+| Ops move booked slots, not the agent | No double bookings | Some work for the desk |
+| Reading the shipment before booking | Safe even if our database is lost | One more TMS request |
+| Locks and limits in Postgres, not Redis | One less service to run | Slower, but fine at 30 requests a minute |
+| Vercel functions, not a server | Nothing to maintain | Reminders and polling run every 15 minutes |
+| Plain JavaScript that polls | No build step | Updates take a few seconds |
+
+## Before a real rollout
+1. **Connect WhatsApp Business.** The agent takes text in and gives text out, so only the channel changes.
+2. **Register the TMS webhook,** so customers are contacted in minutes. Polling stays, to catch missed events.
+3. **Run the AI fallback on real, unscripted messages** and measure it before relying on it.
+4. **Give each ops user a login,** so the timeline shows who acted. Today they share one password.
+5. **Encrypt stored TMS keys, and delete personal data** after an agreed period.
+6. **Keep a hold-out group,** to prove that returns fall because of the agent.

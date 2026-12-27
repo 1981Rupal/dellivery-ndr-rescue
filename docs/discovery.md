@@ -43,7 +43,7 @@ The 2,000 sample events: not reachable 38%, address issue 23%, future delivery 1
 ## What the sandbox showed (probed 26 Dec)
 - A repeated Idempotency-Key replays the first answer, even with a different body. **A new key books again**, and the timeline shows two re-attempts. So one NDR must only ever produce one key.
 - The TMS accepts conflicting writes, such as a re-attempt after an RTO. The agent has to refuse them itself.
-- The NDR feed has no opt-out flag. Opt-outs made outside the agent are invisible unless each shipment is read, which costs quota. Asked Karan to add it.
+- The NDR feed has no opt-out flag. Opt-outs made outside the agent are invisible unless each shipment is read, which costs quota. We would ask Karan to add one.
 - Generated test NDRs all share one phone number, so test opt-outs are kept per shipment.
 
 ## Risks

@@ -111,7 +111,7 @@ async function drawTalk() {
     reply.append(el("input", { className: "field", id: "say", value: typed, required: true, maxLength: 2000, placeholder: "Write to the customer", "aria-label": "Write to the customer", autocomplete: "off" }), el("button", { className: "btn main", textContent: "Send" }));
     reply.onsubmit = async (e) => { e.preventDefault(); const text = $("say").value; $("say").value = ""; if (!(await act("messages", { text }))) $("say").value = text; };
   } else reply.append(el("p", { textContent: c.needs_ops ? "The agent has stopped here. Take over to write to the customer." : c.stage === "closed" ? "The agent has finished. Take over to write to the customer." : c.replied ? "The agent is replying. Take over to write to the customer yourself." : "Waiting for the customer. Take over to write to them yourself." }),
-    c.stage === "closed" || c.needs_ops ? null : el("button", { className: "btn", disabled: c.reminded, textContent: c.reminded ? "Reminder sent" : "Send the one reminder", onclick: () => act("remind", {}) }));
+    c.stage === "closed" || c.needs_ops ? "" : el("button", { className: "btn", disabled: c.reminded, textContent: c.reminded ? "Reminder sent" : "Send the one reminder", onclick: () => act("remind", {}) }));
   $("talk").replaceChildren(
     el("div", { className: "head" },
       el("div", {}, el("button", { className: "btn back", textContent: "Back", onclick: () => $("inbox").classList.remove("reading") }),

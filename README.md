@@ -1,12 +1,77 @@
 # Dellivery NDR Rescue
 
-An agent that messages customers after a failed delivery, agrees a fix in English, Hinglish, Hindi or Tamil, and saves it to the TMS. The ops desk watches every chat and can take over.
+When a cash-on-delivery parcel cannot be delivered, someone has to reach the customer before it is sent back. Each return costs the brand ₹150 to ₹200. This agent messages the customer, agrees a fix in English, Hinglish, Hindi or Tamil, and saves it to Dellivery's TMS. The ops desk sees every chat and can take over at any time.
 
-**Live:** https://dellivery-ndr-rescue-pi-six.vercel.app
-**Docs:** [Architecture](ARCHITECTURE.md), [Discovery note](docs/discovery.md)
+**[Open the live app](https://dellivery-ndr-rescue-pi-six.vercel.app)** · [Architecture](ARCHITECTURE.md) · [Discovery note](docs/discovery.md)
 
-## Setup
-Python 3.12 or later.
+![The ops console. A customer writes in Hinglish, corrects their address and books a new slot. The shipment panel shows the new address and the old one.](docs/images/console.jpg)
+<sub>All data in these pictures is TMS sandbox data, with test replies typed by us.</sub>
+
+## Try it in two minutes
+1. Open the [live app](https://dellivery-ndr-rescue-pi-six.vercel.app) and sign in with the password sent with the submission.
+2. Click **New test shipment**, pick a reason and a language, and create it.
+3. Reply in the **Customer's phone** tab. For example: `parso shaam ko bhej do`, then `haan`.
+4. Open the **Shipment** tab. The new slot is there, and it is saved in the TMS.
+
+Worth trying next: a five-digit pincode, `give me 10% off`, `mera order kab aayega?`, `STOP`, or **Take over** and write to the customer yourself.
+
+## What it does
+- **Handles all five failure reasons:** not reachable, address issue, wants it later, refused, cash not ready.
+- **Fixes the delivery in the chat:** a new slot, a corrected address with a pincode check, a switch to prepaid, or a return.
+- **Asks before it acts.** It reads the change back, and nothing is saved without a "yes". STOP is the one exception, and takes effect at once.
+- **Never books twice,** even when the TMS fails or its reply is lost. [How that works](ARCHITECTURE.md#never-booking-twice).
+- **Never invents an offer.** Every sentence the agent sends is fixed text. AI may only help to understand a message.
+- **Knows when to stop.** After three misunderstandings, a TMS failure, or a request the brand does not allow, a person takes over.
+
+## Feature status
+| Requirement | Status |
+|---|---|
+| M1 Discovery note | ✅ [docs/discovery.md](docs/discovery.md) |
+| M2 TMS integration | ✅ Retries with backoff, shared rate limit, pagination, idempotent writes |
+| M3 Conversation agent | ✅ Five reasons, four languages, read-back, one reminder |
+| M4 Write-back and timeline | ✅ Every message, decision and TMS result, in order |
+| M5 Ops console | ✅ Filters, takeover, ops actions, headline numbers |
+| M6 Safety | ✅ PII masking, no promises, STOP |
+| G1 Eval harness and ₹ per rescue | ✅ Runs live on the **Quality** page, also on your own file |
+| G2 Settings per brand | ✅ **Brands** page: allowed actions, languages, tone, support contact |
+| Bonus: pincode serviceability | ✅ |
+| Bonus: Hindi and Tamil script | ✅ |
+| Bonus: outbound voice call | ❌ Not built |
+
+**Known limits**
+- The chat is a WhatsApp-style web page, not WhatsApp itself.
+- The AI fallback is built and tested with a stand-in, but has not run with a real key. Without a key, the agent asks again and then hands over.
+- New shipments arrive by polling every 15 minutes. The webhook receiver is built but not registered with the TMS.
+- Cost per rescue counts AI use only, until a WhatsApp fee is set in `MESSAGE_INR`.
+- "Rescued" means the TMS accepted a fix. The parcel still has to be delivered.
+
+## Test it with your own data
+### Your own shipments
+Call the test hooks with an AWB and the TMS key it belongs to. The app reads that failed delivery from the TMS, so there is nothing to upload.
+
+| Request | Body | Returns |
+|---|---|---|
+| `POST /api/eval/conversations` | `{"awb", "tms_api_key"}` | `{"conversation_id", "messages": [{"text"}]}` |
+| `POST /api/eval/conversations/{id}/messages` | `{"text"}` | `{"messages": [{"text"}]}`, once any TMS write has finished |
+
+```bash
+APP=https://dellivery-ndr-rescue-pi-six.vercel.app
+curl -X POST $APP/api/eval/conversations -H "content-type: application/json" \
+  -d '{"awb": "YOUR_AWB", "tms_api_key": "YOUR_KEY"}'
+curl -X POST $APP/api/eval/conversations/CONVERSATION_ID/messages -H "content-type: application/json" \
+  -d '{"text": "kal shaam ko bhej do"}'
+```
+These chats appear in the console under **Test runs**, and are left out of the pilot numbers.
+
+### Your own scripted conversations
+Open **Quality**, then **Test your own file**. You get the score, every miss, and any safety rule broken. The page shows the file format. Nothing is saved and the TMS is not contacted.
+
+![The Quality page: 300 of 300 sample conversations, with the safety rules and results by action and language.](docs/images/quality.jpg)
+
+**Read 300 of 300 as a regression test, not as accuracy on real customers.** The rules were tuned on these same samples, which are repetitive.
+
+## Run it on your machine
+You need Python 3.12 or later.
 ```bash
 git clone https://github.com/1981Rupal/dellivery-ndr-rescue && cd dellivery-ndr-rescue
 python -m venv .venv
@@ -14,88 +79,43 @@ source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 cp .env.example .env               # Windows: copy .env.example .env
 ```
-Get a TMS sandbox key and put it in `.env` as `TMS_API_KEY`:
+Get a TMS sandbox key and put it in `.env` as `TMS_API_KEY`. On Windows, run this in Git Bash.
 ```bash
 curl -X POST https://d2fx6o52qv8n2b.cloudfront.net/v1/sandbox/tenants -H "content-type: application/json" -d '{"name":"me"}'
 ```
-Start the app, then open http://127.0.0.1:8000/ops:
+Start it and open http://127.0.0.1:8000. It uses a local SQLite file, so no database is needed.
 ```bash
 uvicorn app.main:app --env-file .env
 ```
+Every setting is explained in [.env.example](.env.example).
 
-## Test logins
+### Test logins
 | Where | Login |
 |---|---|
-| Ops console on your machine, `/ops` | Password `localtest` (from `.env.example`) |
-| Ops console on the live link | Password sent with the submission |
-| Customer chat, `/c/<id>` | None. The link itself is the key |
+| Console on your machine | Password `localtest` |
+| Console on the live app | Password sent with the submission |
+| Customer chat, `/c/<id>` | None: the link is random and works as the key |
 
-To try it: sign in, click **New test shipment**, and answer as the customer in the **Customer's phone** tab.
-
-## Test hooks
-Enabled by `EVAL_HOOKS=1`.
-
-| Request | Body | Returns |
-|---|---|---|
-| `POST /api/eval/conversations` | `{"awb", "tms_api_key"}` | `{"conversation_id", "messages": [{"text"}]}` |
-| `POST /api/eval/conversations/{id}/messages` | `{"text"}` | `{"messages": [{"text"}]}`, after any TMS write |
-
-## Test with your own data
-**Your own shipments, on the live link.** Nothing needs uploading or setting up. For each shipment, call the first hook with its AWB and the TMS key it belongs to. The app reads the failed delivery from the TMS, so any brand, reason or customer works, and missing fields are filled in.
-```bash
-curl -X POST https://dellivery-ndr-rescue-pi-six.vercel.app/api/eval/conversations \
-  -H "content-type: application/json" -d '{"awb": "YOUR_AWB", "tms_api_key": "YOUR_KEY"}'
-curl -X POST https://dellivery-ndr-rescue-pi-six.vercel.app/api/eval/conversations/CONVERSATION_ID/messages \
-  -H "content-type: application/json" -d '{"text": "kal shaam ko bhej do"}'
-```
-Then read the result in the TMS with `GET /v1/shipments/YOUR_AWB`. The chats also appear in the console when you switch **Pilot** to **Test runs**.
-
-**Your own scripted conversations.** In the console, open **Quality**, then **Test your own file**. The page shows the format, the score, every miss, and any safety rule broken. Nothing is saved, and the TMS is not contacted. The same check from a terminal:
-```bash
-python -m evals.run your_file.jsonl
-```
-
-## Feature status
-| Requirement | Status |
+### Tests
+| Command | What it checks |
 |---|---|
-| M1 Discovery note | Done |
-| M2 TMS integration | Done: retries, backoff, shared rate limit, pagination, idempotent writes |
-| M3 Conversation agent | Done: all five failure reasons, four languages, read-back, one reminder |
-| M4 Write-back and timeline | Done |
-| M5 Ops console | Done: filters, conversation view, takeover, metrics, reminder and sync buttons |
-| M6 Safety | Done: masking, no promises, STOP |
-| G1 Eval harness, ₹ per rescue | Done: runs live on the Quality page, also on an uploaded file. The cost excludes WhatsApp fees until `MESSAGE_INR` is set |
-| G2 Config per brand | Done on the Brands page: tone, allowed actions, languages, support contact. `app/brands.json` holds the starting values |
-| Bonus: pincode serviceability | Done |
-| Bonus: Hindi and Tamil script | Done |
-| Bonus: voice call | Not built |
-| LLM fallback | Built, not yet run with a real key. Without a key the agent asks again, then hands over |
-| TMS webhook | Receiver built, not yet registered with the TMS. Polling covers it |
+| `python -m pytest` | 86 tests, end to end against a fake TMS that fails and loses replies |
+| `python -m evals.run` | The 300 sample conversations and four safety rules |
+| `python scripts/smoke.py [app url]` | 8 customers through a running app, with each result checked in the real TMS sandbox |
 
-## Tests
-```bash
-python -m pytest            # unit and end to end, against a fake TMS that fails and loses replies
-python -m evals.run         # the 300 sample conversations; add --llm to use the model
-python scripts/smoke.py     # 8 customers through the running app, checked in the real TMS
-```
-The rules score 300 of 300 on the samples with no LLM calls. They were tuned on that same, repetitive set, so read it as a regression test and not as accuracy on real customers.
-
-## Deploy (Vercel and Neon)
-1. Import this repository in Vercel. `vercel.json` sets the region, time limit and schedule.
+### Deploy your own copy
+1. Import the repository in Vercel. `vercel.json` sets the region, time limit and schedule.
 2. Set `TMS_API_KEY`, `OPS_PASSWORD`, `CRON_SECRET`, `EVAL_HOOKS=1` and `MAX_CONTACTS=300`.
 3. Under **Storage**, add Neon in Singapore, which sets `DATABASE_URL`. Then redeploy.
-4. Check it: `python scripts/smoke.py https://your-app.vercel.app`
+4. Check it with `python scripts/smoke.py https://your-app.vercel.app`.
 
 ## AI usage log
-AI tools were allowed, and most of this code was written with one.
-
 | Tool | Used for |
 |---|---|
-| Claude Code (Claude Opus 5.6 and 5.5) | Reading the brief and dataset, design proposals, most of the code, tests and docs, probing the sandbox, UI |
-| Claude API, inside the product | Optional fallback that classifies masked messages. It never writes to customers |
+| Claude Code (Claude Opus 5.6 and 5.5) | Most of the code, tests, docs and UI, reading the brief and dataset, probing the TMS sandbox, and deployment |
+| Claude API, inside the product | Optional fallback that classifies a masked message. It never writes to customers or to the TMS |
 
-How the output was checked:
-- **Automated tests**, including lost TMS replies, random 500s and two copies of the app racing.
-- **The real sandbox.** Probing it showed that a new idempotency key books a second time, which the docs do not say. The design changed because of it: the shipment is now read before a first booking.
-- **Unscripted chats.** Trying messy phrasings exposed errors the samples missed, such as a delivery time saved inside an address. Those cases are now tests.
-- **Review by hand.** The first console was rejected and redesigned.
+What checking the AI's work changed:
+- **Probing the real sandbox** showed that a new idempotency key books a second time, which the TMS docs do not mention. The app now reads the shipment before a first booking.
+- **Trying unscripted chats** exposed errors the samples missed. One saved a delivery time inside an address. Another answered "when will I get my order?" with "already recorded". Both are now tests.
+- **Reviewing by hand** led to a full redesign of the first console.
