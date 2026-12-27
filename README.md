@@ -4,20 +4,20 @@ When a cash-on-delivery parcel cannot be delivered, someone has to reach the cus
 
 **[Open the live app](https://dellivery-ndr-rescue-pi-six.vercel.app)** · [Watch the demo](https://dellivery-ndr-rescue-pi-six.vercel.app/demo.mp4) · [Architecture](ARCHITECTURE.md) · [Discovery note](docs/discovery.md)
 
-![The ops console. A customer writes in Hinglish, corrects their address and books a new slot. The shipment panel shows the new address and the old one.](docs/images/console.jpg)
-<sub>All data in these pictures is TMS sandbox data, with test replies typed by us.</sub>
+![The ops console. A customer answers in Hinglish and books a new slot. The shipment panel shows it, and it is saved in the TMS.](docs/images/console.jpg)
+<sub>These pictures show test data, with replies scripted by us.</sub>
 
-## Demo video, 5 minutes
+## Demo video, 4 and a half minutes
 [Watch it here](https://dellivery-ndr-rescue-pi-six.vercel.app/demo.mp4), with captions. It was recorded on a local copy of this app, with test data and scripted replies.
 
 | Time | What it shows | Time | What it shows |
 |---|---|---|---|
-| 0:00 | The problem | 2:58 | A person takes over |
-| 0:23 | The ops console | 3:15 | Rules per brand |
-| 0:43 | Booking a new slot in Hinglish | 3:26 | Scoring the agent, also on your own chats |
-| 1:16 | Fixing an address and pincode | 3:57 | Results against the client's goals |
-| 1:43 | Discounts, "away until Tuesday", STOP | 4:13 | Why it never books twice, and what AI may do |
-| 2:14 | The voice call, in Tamil | 4:48 | Every requirement |
+| 0:00 | The problem | 2:36 | A person takes over |
+| 0:20 | The ops console | 2:52 | Rules per brand |
+| 0:38 | Booking a new slot in Hinglish | 3:01 | Scoring the agent, also on your own chats |
+| 1:05 | Fixing an address and pincode | 3:28 | Results against the client's goals |
+| 1:28 | Discounts, "away until Tuesday", STOP | 3:43 | Why it never books twice, and what AI may do |
+| 1:56 | The voice call, in Tamil | 4:15 | Every requirement |
 
 ## Try it in two minutes
 1. Open the [live app](https://dellivery-ndr-rescue-pi-six.vercel.app). There is no login.
