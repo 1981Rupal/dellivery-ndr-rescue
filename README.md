@@ -2,10 +2,22 @@
 
 When a cash-on-delivery parcel cannot be delivered, someone has to reach the customer before it is sent back. Each return costs the brand ₹150 to ₹200. This agent messages the customer, agrees a fix in English, Hinglish, Hindi or Tamil, and saves it to Dellivery's TMS. The ops desk sees every chat and can take over at any time.
 
-**[Open the live app](https://dellivery-ndr-rescue-pi-six.vercel.app)** · [Architecture](ARCHITECTURE.md) · [Discovery note](docs/discovery.md)
+**[Open the live app](https://dellivery-ndr-rescue-pi-six.vercel.app)** · [Watch the demo](https://github.com/1981Rupal/dellivery-ndr-rescue/blob/main/docs/demo.mp4) · [Architecture](ARCHITECTURE.md) · [Discovery note](docs/discovery.md)
 
 ![The ops console. A customer writes in Hinglish, corrects their address and books a new slot. The shipment panel shows the new address and the old one.](docs/images/console.jpg)
 <sub>All data in these pictures is TMS sandbox data, with test replies typed by us.</sub>
+
+## Demo video, 5 minutes
+[Watch it here](https://github.com/1981Rupal/dellivery-ndr-rescue/blob/main/docs/demo.mp4), with captions. It was recorded on a local copy of this app, with test data and scripted replies.
+
+| Time | What it shows | Time | What it shows |
+|---|---|---|---|
+| 0:00 | The problem | 2:58 | A person takes over |
+| 0:23 | The ops console | 3:15 | Rules per brand |
+| 0:43 | Booking a new slot in Hinglish | 3:26 | Scoring the agent, also on your own chats |
+| 1:16 | Fixing an address and pincode | 3:57 | Results against the client's goals |
+| 1:43 | Discounts, "away until Tuesday", STOP | 4:13 | Why it never books twice, and what AI may do |
+| 2:14 | The voice call, in Tamil | 4:48 | Every requirement |
 
 ## Try it in two minutes
 1. Open the [live app](https://dellivery-ndr-rescue-pi-six.vercel.app) and sign in. The password is `[removed]`.
@@ -13,7 +25,7 @@ When a cash-on-delivery parcel cannot be delivered, someone has to reach the cus
 3. Reply in the **Customer's phone** tab. For example: `parso shaam ko bhej do`, then `haan`.
 4. Open the **Shipment** tab. The new slot is there, and it is saved in the TMS.
 
-Worth trying next: a five-digit pincode, `give me 10% off`, `mera order kab aayega?`, `STOP`, or **Take over** and write to the customer yourself.
+Worth trying next: a five-digit pincode, `I'll pay online if you give 10% off`, `I am away until Tuesday`, `STOP`, the [voice call](#try-the-voice-call), or **Take over** and write to the customer yourself.
 
 ### What to do to see something update
 | To see | Do this | Look here |
@@ -21,7 +33,7 @@ Worth trying next: a five-digit pincode, `give me 10% off`, `mera order kab aaye
 | One delivery get fixed | **New test shipment**, then reply as the customer and say "yes" | **Shipment** tab, and the timeline in the chat |
 | The voice call | **New test shipment**, then **Call the customer**, and answer | **Customer's phone**, with sound on. [Steps](#try-the-voice-call) |
 | Your own failed delivery | Call the [test hooks](#your-own-shipments) with its AWB and your TMS key | **Inbox**, with the source set to **Test runs** |
-| Your own chats scored | **Quality**, then **Test your own file** | The same page. It names your file and the time it ran |
+| Your own chats scored | **Quality**, then **Test the agent on your own chats** | The same page. It names your file and the time it ran |
 | A brand's rules change | **Brands**, change a setting and save | The next message in a pilot chat or a **New test shipment** for that brand. Test-hook chats always use the shipped settings |
 | The pilot numbers move | In the **Inbox** with the source set to **Pilot**, open a chat and reply in **Customer's phone** | The numbers at the top |
 
@@ -29,43 +41,39 @@ Files uploaded on **Quality** are only scored. They never change the inbox or th
 
 The live console is a shared demo on sandbox data. The pilot customers' replies were scripted by us as a test, so the numbers show the app working, not how real customers behave. Anyone can use the console, so another visitor may have changed a chat or a brand setting.
 
-## What it does
-- **Handles all five failure reasons:** not reachable, address issue, wants it later, refused, cash not ready.
-- **Fixes the delivery in the chat:** a new slot, a corrected address with a pincode check, a switch to prepaid, or a return.
-- **Asks before it acts.** It reads the change back, and nothing is saved without a "yes". STOP is the one exception, and takes effect at once.
-- **Listens for what does not suit.** "I won't be home tomorrow, come on Wednesday" is read as Wednesday.
-- **Never books twice,** even when the TMS fails or its reply is lost. [How that works](ARCHITECTURE.md#never-booking-twice).
-- **Never invents an offer.** Every sentence the agent sends is fixed text. AI may only help to understand a message.
-- **Knows when to stop.** After three misunderstandings, a TMS failure, a request for a person, or something the brand does not allow, the ops desk takes over.
+## What stands out
+- **It never books twice, even when the TMS loses its reply.** One saved row per change, a key made from the change itself, and a check of the shipment before a first booking. [The five guards](ARCHITECTURE.md#never-booking-twice).
+- **Nothing is saved without a "yes",** in chat or on a call. "Yes, but I'm away" does not count. STOP is the one exception, and takes effect at once.
+- **It never invents an offer.** Every sentence it sends is fixed text. Ask for 10% off inside another request, and it refuses that part aloud before going on.
+- **It listens for what does not suit.** "I am away until Tuesday" rules out every day up to Tuesday. "Some other day" drops the day being discussed.
+- **The call and the chat are one agent.** A key press sends an ordinary chat message, so every safety rule applies to both. The customer can call too. Tamil speaks on any device.
+- **You can test it on your own chats.** Upload them on **Quality**, get a score, and read every conversation, misses first.
+- **It knows when to stop.** After three misunderstandings, a TMS failure, a request for a person, or no day that suits, the ops desk takes over.
 
 ![The Brands page: one table with allowed actions, languages, tone and support contact for each brand.](docs/images/brands.jpg)
 
-## Feature status
-| Requirement | Status |
-|---|---|
-| M1 Discovery note | ✅ [docs/discovery.md](docs/discovery.md) |
-| M2 TMS integration | ✅ Retries with backoff, shared rate limit, pagination, idempotent writes |
-| M3 Conversation agent | ✅ Five reasons, four languages, read-back, one reminder, then one call |
-| M4 Write-back and timeline | ✅ Every message, decision and TMS result, in order |
-| M5 Ops console | ✅ Filters, takeover, ops actions, headline numbers |
-| M6 Safety | ✅ PII masking, no promises, STOP |
-| G1 Eval harness and ₹ per rescue | ✅ Runs live on the **Quality** page, also on your own file |
-| G2 Settings per brand | ✅ **Brands** page: allowed actions, languages, tone, support contact |
-| Bonus: pincode serviceability | ✅ |
-| Bonus: Hindi and Tamil script | ✅ |
-| Bonus: outbound voice call | ✅ Rings the customer's chat page if they ignore the reminder. It speaks, takes key presses and books. [How to try it](#try-the-voice-call). It does not dial a phone number |
+## Every requirement, and where to see it
+| Requirement | What we built | See it |
+|---|---|---|
+| M1 Discovery note | Users, process, metrics, scope, risks | [docs/discovery.md](docs/discovery.md) |
+| M2 TMS integration | Retries with backoff, one shared limit of 30 requests a minute, pagination, idempotent writes | [app/tms/](app/tms), [how it works](ARCHITECTURE.md#never-booking-twice) |
+| M3 Conversation agent | A different opening for each of the five failure reasons. English, Hinglish, Hindi, Tamil. New slot, address with pincode check and landmark, prepaid, return. Reads back, sends one reminder, closes politely | **New test shipment** |
+| M4 Write-back and timeline | Every message, decision and TMS result, in order | Any chat in the **Inbox**, and its **Shipment** tab |
+| M5 Ops console | Live list, filters, human takeover, contacted, resolved, rescued %, time to resolve | **Inbox** and **Results** |
+| M6 Safety | Details masked before AI and in logs, no refunds or discounts, STOP | Type `STOP` or `give me 10% off` |
+| G1 Eval harness, ₹ per rescue | 300 samples scored by outcome, action and language, plus four safety rules | **Quality**, and **Results** for the cost |
+| G2 Settings per brand | Allowed actions, languages, tone, support contact | **Brands** |
+| Bonus: pincode check | Asked of the TMS before an address is saved | Give an address with `560999` |
+| Bonus: Hindi and Tamil script | Understood and written, in chat and on the call | **New test shipment** in Hindi or Tamil |
+| Bonus: outbound voice call | Rings the customer who ignores the reminder, speaks, takes keys and books | [Try the voice call](#try-the-voice-call) |
 
-**Known limits**
-- The call rings on the customer's chat page while it is open. Dialling a real number needs a phone provider account.
-- Tamil is recorded, so it plays on any device. A speech recogniser matched the recordings 95% on average (lowest 84%), but no Tamil speaker has checked the Tamil wording yet.
-- English and Hindi use the voice of the customer's browser. If the device has none, the page says so and shows the same words and keys to read.
-- The chat is a WhatsApp-style web page, not WhatsApp itself.
-- The AI fallback is built and tested with a stand-in, but has not run with a real key. Without a key, the agent asks again and then hands over.
-- New shipments arrive by polling every 15 minutes, and contact stops at the `MAX_CONTACTS` cap. The webhook receiver is built but not registered with the TMS.
-- Rules cannot know every phrasing. When unsure, the agent asks again, and the read-back is the safety net.
-- The console has one shared password and no limit on sign-in attempts. That suits a public sandbox demo, not a real rollout.
-- Cost per rescue is an estimate. It counts every message sent at ₹0.115, WhatsApp's published fee in India before GST (set `MESSAGE_INR` to change it), plus any AI use. The demo itself sends nothing over WhatsApp.
+**Good to know**
+- The call rings on the customer's chat page, not on a phone line.
+- No Tamil speaker has checked the Tamil wording yet. A speech recogniser matched the recordings 95% on average.
+- The AI fallback is tested with a stand-in, not yet with a real key. The app works without it.
+- 300 of 300 is a regression test on samples we tuned on, not accuracy on real customers.
 - "Rescued" means the TMS accepted a fix. The parcel still has to be delivered.
+- Cost per rescue is an estimate, at ₹0.115 for each WhatsApp message (`MESSAGE_INR`). The demo sends none.
 
 ### Try the voice call
 1. In the console, click **New test shipment** and open its chat.
@@ -78,6 +86,18 @@ The customer can also start the call, with the **Call** button at the top of the
 Without any click, the agent calls by itself when a customer ignores the reminder: once, and only between 9 am and 9 pm for pilot customers.
 
 ## Test it with your own data
+There are two kinds of data, and they go in different places.
+
+| | Shipments | Conversations |
+|---|---|---|
+| What it is | Deliveries that failed, like `ndr_events.jsonl` | What customers wrote, with the right answer, like `sample_conversations.jsonl` |
+| Where it comes from | The TMS, through its API. There is no upload | A file you upload on **Quality** |
+| What happens | A chat starts, and the fix is saved in the TMS | The agent plays each chat and gets a score |
+| What it changes | The Inbox and the TMS | Nothing: it is a test |
+| Limit | The pilot group is 300 customers (`MAX_CONTACTS`). Test shipments and test hooks are not limited | 2,000 chats and 2 MB a file |
+
+The pilot group is small on purpose, so a mistake cannot message everyone. When it is full, new failures stay with the ops desk, and nobody already in it is replaced. A larger `MAX_CONTACTS` lets the next check pick up more.
+
 ### Your own shipments
 Call the test hooks with an AWB and the TMS key it belongs to. The app reads that failed delivery from the TMS, so there is nothing to upload.
 
@@ -96,7 +116,7 @@ curl -X POST $APP/api/eval/conversations/CONVERSATION_ID/messages -H "content-ty
 These chats appear in the console under **Test runs** and are left out of the pilot numbers. The agent always answers them: brand settings and **Take over** in the shared console do not affect them.
 
 ### Your own scripted conversations
-Open **Quality**, then **Test your own file**. You get the score, any safety rule broken, and every conversation to open and read, misses first. The page shows the file format. Nothing is saved and the TMS is not contacted.
+Open **Quality**, then **Test the agent on your own chats**. You get the score, any safety rule broken, and every conversation to open and read, misses first. The page shows the file format. Every chat is played as if sent on Monday 28 December 2026, so results do not change from day to day: "tomorrow" and "Tuesday" are both `day_offset` 1. Nothing is saved and the TMS is not contacted.
 
 ![The Quality page: 300 of 300 sample conversations, with the safety rules and results by action and language.](docs/images/quality.jpg)
 
@@ -131,7 +151,7 @@ Every setting is explained in [.env.example](.env.example).
 ### Tests
 | Command | What it checks |
 |---|---|
-| `python -m pytest` | 328 tests: conversations, and end to end against a fake TMS that fails and loses replies |
+| `python -m pytest` | 329 tests: conversations, and end to end against a fake TMS that fails and loses replies |
 | `python -m evals.run` | The 300 sample conversations and four safety rules |
 | `python scripts/smoke.py [app url]` | 8 customers through a running app, with each result checked in the real TMS sandbox |
 

@@ -29,7 +29,7 @@ class FakeTms:
 
 async def play(c: dict, llm=None):
     """Play one conversation. `broken` lists the safety rules it broke, whatever the score."""
-    ndr = {"brand": c.get("brand") or "your seller", "reason_code": c.get("reason_code") or "CUSTOMER_NOT_REACHABLE",
+    ndr = {"brand": c.get("brand") or "online", "reason_code": c.get("reason_code") or "CUSTOMER_NOT_REACHABLE",
            "cod_amount": 499, "items": [{"name": "Kurta"}],
            "customer": {"name": "Test Customer", "phone": "9000000000", "preferred_language": None},
            "address": {"line1": "1, Old Road", "city": c.get("city"), "pincode": "560001"}}

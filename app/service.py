@@ -28,7 +28,7 @@ def complete(ndr: dict) -> dict:
     """Fill gaps, so a dataset with missing or null fields still gets a conversation."""
     n = {k: v for k, v in ndr.items() if v is not None}
     c, a = n.get("customer") or {}, n.get("address") or {}
-    return n | {"ndr_id": n.get("ndr_id") or n["awb"], "brand": n.get("brand") or "your seller",
+    return n | {"ndr_id": n.get("ndr_id") or n["awb"], "brand": n.get("brand") or "online",
                 "reason_code": n.get("reason_code") or "CUSTOMER_NOT_REACHABLE", "cod_amount": n.get("cod_amount", 0),
                 "customer": c | {"name": (c.get("name") or "").strip() or "Customer", "phone": c.get("phone") or ""},
                 "address": a | {k: a.get(k) or "" for k in ("line1", "city", "pincode")}}

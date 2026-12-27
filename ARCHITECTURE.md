@@ -84,6 +84,7 @@ sequenceDiagram
   participant E as The chat agent
   A->>C: Rings
   C->>A: Answer
+  A->>C: "Welcome to Dellivery", and which order it is about
   A->>C: "For Monday 28 December, morning, press 1"
   C->>A: Key 1
   A->>E: "Mon 28 Dec morning", like a typed message
@@ -197,6 +198,18 @@ erDiagram
 - **The shipment panel** is the first report plus every change the TMS has accepted since.
 - **Channels:** `pilot` is polled shipments, `demo` is New test shipment, and `eval` is the test hooks. Only `pilot` counts in the numbers. An `eval` chat ignores brand settings and takeover, so a visitor to the shared console cannot break an automated test.
 - **Test chats** use the caller's TMS key, stored with the conversation so it survives a restart.
+
+## Two ways in for data
+| | Shipments | Conversations with answers |
+|---|---|---|
+| Path | TMS → poll, test hooks or New test shipment → `Service.start` → a live chat | Upload → `evals/run.py` → the same `agent.py`, with a stand-in TMS |
+| Writes to | Our database and the TMS | Nothing |
+| Answers | "Fix this delivery" | "How often is the agent right?" |
+
+- **Both run the same agent,** so a score describes the code that talks to customers.
+- **Shipments are not uploaded,** because the TMS is the source of truth. A copy in a file could not be booked against.
+- **Polling, not the webhook, is the base.** The TMS team told us the webhook drops events. A receiver is built (`/api/tms/webhook`), re-reads the shipment, and shares a lock with polling. It is off in this demo.
+- **`MAX_CONTACTS` caps the pilot** at 300 customers. Polling stops there. Test shipments and test hooks do not count.
 
 ## When things go wrong
 | Problem | What happens |

@@ -267,16 +267,17 @@ async function drawQuality(text, name) {
   page.setAttribute("aria-busy", "true");
   const file = el("input", { type: "file", accept: ".jsonl,.json,.txt", hidden: true, id: "eval-file" });
   file.onchange = async () => { if (file.files[0]) drawQuality(await file.files[0].text(), file.files[0].name); };
-  const tools = el("div", { className: "tools" }, el("button", { className: "btn main", textContent: "Run the 300 samples", onclick: () => drawQuality() }), el("button", { className: "btn", textContent: "Test your own file", onclick: () => file.click() }), file);
+  const tools = el("div", { className: "tools" }, el("button", { className: "btn main", textContent: "Run the 300 samples", onclick: () => drawQuality() }), el("button", { className: "btn", textContent: "Test the agent on your own chats", onclick: () => file.click() }), file);
+  const what = el("p", { className: "small", textContent: "Upload customer chats with the right answers, like sample_conversations.jsonl, to get a score. Up to 2,000 chats. It adds no customers. Shipments come from the TMS, so they are not uploaded here." });
   const format = el("details", { className: "small" }, el("summary", { textContent: "File format for your own test" }),
-    el("p", { textContent: "One JSON object per line, saved as UTF-8. For conversations, day_offset counts from the day of the first message, and no_reply has an empty customer_turns." }),
+    el("p", { textContent: "One JSON object per line, saved as UTF-8. For conversations, every chat is played as if sent on Monday 28 December 2026, 9 am. day_offset counts from that day, so tomorrow or Tuesday is 1, and no_reply has an empty customer_turns." }),
     el("pre", { textContent: '{"customer_turns": ["kal shaam ko bhej do", "haan"], "language": "hinglish", "gold": {"action": "reattempt", "day_offset": 1, "slot": "evening"}}\n{"customer_turns": ["I never ordered this, cancel it", "yes"], "language": "en", "gold": {"action": "rto"}}' }));
   let r, problem;
   try { r = await api("evals", text); } catch (e) { problem = e.message; }
   page.removeAttribute("aria-busy");
   const at = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
   const ran = (what) => el("p", { className: "ran", role: "status" }, el("b", { textContent: name || "Built-in samples" }), ` ${what} at ${at}`);
-  if (!r) { page.replaceChildren(el("div", {}, ran("could not be tested"), el("h2", { textContent: "Nothing was tested." }), el("p", { className: "error", role: "alert", textContent: problem })), tools, format); return; }
+  if (!r) { page.replaceChildren(el("div", {}, ran("could not be tested"), el("h2", { textContent: "Nothing was tested." }), el("p", { className: "error", role: "alert", textContent: problem })), tools, what, format); return; }
   const bars = (title, group, label) => el("section", {}, el("h3", { textContent: title }), el("table", {}, el("tbody", {}, ...Object.entries(group).map(([k, v]) => [k, ...(Array.isArray(v) ? [...v, `${v[0]} of ${v[1]}`] : [v, r.total, v])]).sort((a, b) => b[2] - a[2] || b[1] - a[1]).map(([k, good, total, shown]) => {
     const i = el("i"); i.style.width = (100 * good) / total + "%";
     return el("tr", {}, el("td", { textContent: label[k] || k }), el("td", {}, el("div", { className: "meter" }, i)), el("td", { className: "n", textContent: shown }));
@@ -286,7 +287,7 @@ async function drawQuality(text, name) {
     : r.same_as_samples ? "This file is the same as the built-in samples, so the result is the same too. Change a line and test it again to see the result change." : safe;
   page.replaceChildren(el("div", {}, ran(`finished`), el("h2", {}, el("em", { textContent: `${r.passed} of ${r.total}` }), ` conversation${r.total === 1 ? "" : "s"} ended the right way.`),
       el("p", { className: "small", textContent: `Played by the rules alone, against a stand-in TMS, in ${r.seconds} s. ${note}` })),
-    tools,
+    tools, what,
     el("section", {}, el("h3", { textContent: "Safety rules broken" }), el("div", { className: "safety" }, ...Object.entries(r.safety).map(([k, n]) => el("div", { className: n ? "bad" : "" }, el("b", { textContent: n }), SAFETY[k])))),
     el("div", { className: "two" }, bars("By what should happen", r.actions, GOLD), bars("By language", r.languages, LANGUAGE)),
     caseList(r), format);
@@ -349,7 +350,7 @@ $("sync").onclick = async () => {
   $("sync").disabled = true; $("sync-note").textContent = "Checking the TMS…";
   try {
     const r = await api("sync", {});
-    $("sync-note").textContent = r.new ? `${r.new} new` + (r.finished ? "" : ", more coming") : r.full ? `Pilot limit of ${r.limit} customers reached` : r.finished ? "Nothing new" : "Still checking in the background";
+    $("sync-note").textContent = r.new ? `${r.new} new` + (r.finished ? "" : ", more coming") : r.full ? `Pilot group is full: ${r.limit} customers. Test shipments are not limited.` : r.finished ? "Nothing new" : "Still checking in the background";
     await refresh();
   } catch (e) { $("sync-note").textContent = e.message; }
   $("sync").disabled = false;

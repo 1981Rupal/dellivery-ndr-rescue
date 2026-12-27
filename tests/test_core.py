@@ -337,3 +337,7 @@ def test_a_day_taken_back_and_the_earliest_slot():
     assert "29 Dec" not in chat("Can you come tomorrow? No wait, tomorrow I have office.")[2][-1][0]
     assert chat("asap please")[0].stage == chat("earliest slot")[0].stage == "confirm"
     assert [nlu.understand(x, NOW.date()).day for x in ("mangal shaam", "मंगल शाम", "budh subah")] == [date(2026, 12, d) for d in (29, 29, 30)]
+
+def test_a_missing_brand_still_reads_well():
+    from app.service import complete
+    assert "about your online order (parcel)" in agent.open_conversation(complete({"awb": "A1"}))[1]
