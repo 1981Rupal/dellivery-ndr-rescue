@@ -17,6 +17,6 @@ MAX_CONTACTS = int(os.getenv("MAX_CONTACTS", "2000"))  # pilot size cap
 # Cost inputs. USD per million tokens for LLM_MODEL; USD_INR is an assumption to update.
 USD_IN, USD_OUT = float(os.getenv("LLM_USD_IN", "4")), float(os.getenv("LLM_USD_OUT", "20"))
 USD_INR = float(os.getenv("USD_INR", "90"))
-MESSAGE_INR = float(os.getenv("MESSAGE_INR", "0"))  # WhatsApp fee per outbound message, if any
+MESSAGE_INR = float(os.getenv("MESSAGE_INR", "0.115"))  # assumed: WhatsApp's fee in India for a service message, before GST
 RTO_INR = (150, 200)                                 # what one return costs the brand, from the brief
 BRANDS = json.loads((pathlib.Path(__file__).parent / "brands.json").read_text())

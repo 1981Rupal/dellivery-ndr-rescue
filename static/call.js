@@ -7,13 +7,16 @@ const CALL_WORDS = {
   ta: { incoming: "உங்கள் டெலிவரி பற்றிய அழைப்பு", answer: "எடுக்கவும்", decline: "நிராகரி", end: "அழைப்பை முடி", again: "மீண்டும் கேட்க", wait: "ஒரு நிமிடம்…", mute: "இந்தச் சாதனத்தில் தமிழ்க் குரல் இல்லை, செய்தியைப் படிக்கவும்." },
 };
 
+const SILENCE = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
+
 function phoneCall({ url, language, brand, onChange }) {
   const box = document.getElementById("call"), speech = window.speechSynthesis;
+  const player = new Audio();
   let shown = "", words = CALL_WORDS.en, busy = false, closed = 0, stopRing = () => {}, timers = [], talk = 0;
 
   const make = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
   const later = (fn, ms) => timers.push(setTimeout(fn, ms));
-  function quiet() { talk++; stopRing(); stopRing = () => {}; timers.forEach(clearTimeout); timers = []; speech?.cancel(); }
+  function quiet() { talk++; stopRing(); stopRing = () => {}; timers.forEach(clearTimeout); timers = []; speech?.cancel(); player.pause(); }
 
   async function tell(body) {
     if (busy) return;
@@ -42,6 +45,16 @@ function phoneCall({ url, language, brand, onChange }) {
     const best = (v) => (v.localService ? 2 : 0) + (/in$/i.test(v.lang) ? 1 : 0);
     return all.sort((a, b) => best(b) - best(a))[0];
   }
+  function play(files, done, fail) {
+    const mine = ++talk, next = (i) => {
+      if (mine !== talk) return;
+      if (i === files.length) return done();
+      player.onended = () => next(i + 1); player.onerror = () => mine === talk && fail();
+      player.src = files[i]; player.play().catch((e) => mine === talk && e.name === "NotAllowedError" && fail());
+    };
+    box.querySelector(".mute").hidden = true;
+    next(0);
+  }
   function say(lines, lang, done) {
     speech?.cancel();
     const mine = ++talk, voice = voiceFor(lang), readable = Date.now() + 1500 + lines.join(" ").length * 60;   // time to read it, even if the voice fails
@@ -55,7 +68,7 @@ function phoneCall({ url, language, brand, onChange }) {
     });
   }
 
-  const unlock = () => speech?.speak(new SpeechSynthesisUtterance(""));      // phones let a page speak only after a tap
+  const unlock = () => { speech?.speak(new SpeechSynthesisUtterance("")); player.src = SILENCE; player.play().catch(() => {}); };      // phones let a page speak only after a tap
 
   const round = (cls, text, onclick) => make("button", { className: "round " + cls, type: "button", onclick }, make("i", { ariaHidden: "true", innerHTML: '<svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor"><path d="M6.6 10.8a15 15 0 0 0 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.2.4 2.4.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1A17 17 0 0 1 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.2.2 2.4.6 3.6.1.3 0 .7-.2 1z"/></svg>' }), text);
   function who(text) { return make("div", { className: "who" }, make("div", { className: "face", textContent: "D", ariaHidden: "true" }), make("h2", { textContent: "Dellivery" }), make("p", { textContent: text })); }
@@ -77,7 +90,8 @@ function phoneCall({ url, language, brand, onChange }) {
     const press = (k) => { if (busy) return; quiet(); box.querySelector(".said").textContent = words.wait; box.querySelector(".keys").replaceChildren(); tell({ key: k, step: call.step }); };
     const end = () => { closed = call.id; quiet(); tell({ status: "ended" }); shown = ""; box.hidden = true; };
     const last = !Object.keys(call.keys).length;
-    const read = () => say(call.speak, call.voice, () => last && end());
+    const done = () => last && later(end, 1500), device = () => say(call.speak, call.voice, done);
+    const read = () => (call.audio.length ? play(call.audio, done, device) : device());
     const button = (k, text, onclick) => make("button", { type: "button", onclick }, make("b", { textContent: k }), make("span", { textContent: text }));
     box.onkey = (k) => (k === "0" ? read() : call.keys[k] && press(k));
     box.replaceChildren(who(brand()), make("p", { className: "said", role: "status", textContent: call.text }), make("p", { className: "mute", hidden: true, textContent: words.mute }),

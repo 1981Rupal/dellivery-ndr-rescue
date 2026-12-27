@@ -21,7 +21,7 @@ The 2,000 sample events: not reachable 38%, address issue 23%, future delivery 1
 | Re-attempt success | not given | above 70% | TMS: delivered / re-attempts booked |
 | Median time to resolve | not given | under 2 hours | NDR contacted to outcome saved |
 | Contacted within 30 min | not measured | all, up to the pilot cap | NDR time to first message |
-| Cost per rescue | not measured | under ₹10 | LLM and message fees / rescued |
+| Cost per rescue | not measured (the app estimates it) | under ₹10 | LLM and message fees / rescued |
 | Double bookings, messages after STOP | n/a | zero | Audit timeline |
 
 "Rescued" in the console means the TMS accepted a fix. It is a leading indicator: the parcel still has to be delivered.

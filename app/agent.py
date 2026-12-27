@@ -43,6 +43,7 @@ class State:
     outcome: str | None = None       # reattempt | address_update | prepaid | rto | opt_out | abuse | handoff
     needs_ops: bool = False
     draft: dict = field(default_factory=dict)  # day (iso), slot, line1, landmark, pincode
+    ruled_out: list[str] = field(default_factory=list)  # days (iso) they said they cannot do
     proposal: str | None = None
     asked: str | None = None
     confused: int = 0
@@ -81,6 +82,12 @@ def valid_days(now: datetime) -> list[date]:
 
 def open_slots(day: date, now: datetime) -> list[str]:
     return [x for x, hour in SLOT_CUTOFF.items() if day != now.date() or now.hour < hour]
+
+
+def free_days(s: State, now: datetime) -> list[date]:
+    """The days to offer: not one they already ruled out, unless nothing else is left."""
+    days = valid_days(now)
+    return [d for d in days if d.isoformat() not in s.ruled_out] or days
 
 
 def bookable(d: dict, now: datetime) -> bool:
@@ -129,6 +136,9 @@ async def _handle(s: State, text: str, ndr: dict, tms: Tms, llm, now: datetime) 
     if u.language in s.languages: s.language = u.language
     lang = s.language
 
+    # "Not tomorrow" holds for the whole chat, until they name that day themselves.
+    said = s.ruled_out + [d.isoformat() for d, slot in u.ruled_out if d and not slot]
+    s.ruled_out = sorted({*said} - {u.day.isoformat() if u.day else ""})
     if "opt_out" not in u.intents: _use_context(s, u, text, now)
     asks = _asks_status(s, u, text)
     if asks: u.intents, u.confident = {"status"}, True
@@ -275,7 +285,7 @@ def _use_context(s: State, u: nlu.Understanding, text: str, now: datetime) -> No
 
 def _use_slot_context(s: State, u: nlu.Understanding, clean: str, now: datetime) -> None:
     """"28" and "anytime" only mean something as answers to "when should we come?"."""
-    days = valid_days(now)
+    days = free_days(s, now)
     if not u.intents and re.fullmatch(r"\d{1,2}", clean):
         u.day = when.on(now.date(), int(clean))      # too far is refused later, with the days we have
         if not u.day: return
@@ -315,7 +325,8 @@ async def _address(s: State, tms: Tms) -> str:
 def _slot(s: State, now: datetime) -> str:
     d, days = s.draft, valid_days(now)
     s.stage, s.asked = "open", "slot"
-    listed = ", ".join(fmt(x) for x in days)
+    offer = free_days(s, now)
+    listed = ", ".join(fmt(x) for x in offer)
     if "day" in d:
         day = date.fromisoformat(d["day"])
         if day not in days or ("slot" in d and not bookable(d, now)):
@@ -326,7 +337,7 @@ def _slot(s: State, now: datetime) -> str:
         if len(left) > 1: return say("ask_time", s.language, day=fmt(day), slots=options(left, s.language))
         d["slot"] = left[0]                      # one choice left today: read it back
     if "slot" in d and "day" not in d:
-        listed = ", ".join(fmt(x) for x in days if d["slot"] in open_slots(x, now))
+        listed = ", ".join(fmt(x) for x in offer if d["slot"] in open_slots(x, now))
         text = say("ask_day", s.language, slot=SLOT[d["slot"]][s.language], days=listed)
         return text[0].upper() + text[1:]
     if "day" not in d: return say("ask_slot", s.language, days=listed)

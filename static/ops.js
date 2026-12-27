@@ -304,7 +304,7 @@ function drawResults(m) {
     el("section", {}, el("h3", { textContent: "Against the pilot goals" }), table(["Measure", "Now", "Goal"], [
       row("Median time from failed delivery to first message", late == null ? "No data" : late < 60 ? `${late} min` : `${Math.round(late / 60)} h`, "Under 30 min"),
       row("Median time to resolve", mins == null ? "No data" : mins < 60 ? `${mins} min` : `${(mins / 60).toFixed(1)} h`, "Under 2 h"),
-      row("Cost per rescue (AI and message fees)", m.inr_per_rescue == null ? "Not measured: no fees set" : "₹" + m.inr_per_rescue.toFixed(2), "Under ₹10"),
+      row(`Cost per rescue, estimated at ₹${m.message_inr} per WhatsApp message plus AI`, m.inr_per_rescue == null ? "No data" : "₹" + m.inr_per_rescue.toFixed(2), "Under ₹10"),
       row("Rescued, of those contacted", m.rescued_pct == null ? "No data" : m.rescued_pct + "%", "Not set"),
       row("Return cost saved, if delivered", rupees(m.returns_avoided_inr), "Not set"),
       row("Waiting for the ops desk", m.needs_ops, "As few as possible")]),

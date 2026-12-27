@@ -185,3 +185,40 @@ def test_a_brand_decides_which_keys_exist(lang):
 def test_dates_are_spoken_in_full():
     assert voice.aloud("deliver on Tue 29 Dec, evening", "en") == "deliver on Tuesday 29 December, evening"
     assert voice.aloud("डिलीवरी Tue 29 Dec", "hi") == "डिलीवरी मंगलवार 29 दिसंबर"
+
+@pytest.mark.parametrize("lang, not_then, any_day", [
+    ("en", "I won't be home {day}", "any day is fine, evening"), ("hinglish", "{day} mat aana", "koi bhi din, shaam ko"),
+    ("hi", "{day} को मत आना", "किसी भी दिन, शाम को"), ("ta", "{day} வேண்டாம்", "எந்த நாளும் சரி, மாலை")])
+def test_a_day_they_ruled_out_is_not_offered_again(lang, not_then, any_day):
+    """In the next message, and on a call."""
+    async def go():
+        first, rig = tomorrow(), Rig([ndr(preferred_language=lang)]); cid = await rig.demo(preferred_language=lang); phone = Phone(rig, cid)
+        name = first.strftime("%A").lower() if lang == "en" else f"{first.day} {first.strftime('%B')}"
+        shown = agent.fmt(first)
+        assert shown not in (await rig.svc.receive(cid, not_then.format(day=name)))[0]
+        menu = await phone.send(status="dialled"); assert shown not in " ".join(menu["keys"].values()); await phone.send(status="ended")
+        assert shown not in (await rig.svc.receive(cid, any_day))[0]
+        back = {"en": "evening", "hinglish": "shaam", "hi": "शाम", "ta": "மாலை"}[lang]
+        assert shown in (await rig.svc.receive(cid, f"{name} {back}"))[0]          # they may change their mind
+        assert not rig.tms.applied
+    asyncio.run(go())
+
+def test_every_tamil_sentence_of_a_call_is_recorded():
+    """A call in Tamil must not depend on a voice the device may not have."""
+    from scripts.record_voice import lines
+    assert {voice.clip(x) for x in lines()} == {f.name for f in (voice.RECORDED / "ta").glob("*.mp3")}
+    async def go():
+        for reason in ("CUSTOMER_NOT_REACHABLE", "ADDRESS_ISSUE"):
+            for keys in (["1", "1"], ["2", "2", "2", "1"], ["3", "1", "1", "1"], ["3", "2", "5"], ["4", "1"], ["4", "2", "9"], ["5"], ["9"]):
+                rig, cid, phone = await ringing("ta", reason=reason)
+                rig.svc.save_brand("Plum", {"allowed_actions": agent.DEFAULT_BRAND["allowed_actions"], "languages": ["ta"], "tone": "warm", "support": "1800"})
+                said = [await phone.answer()]
+                if reason == "ADDRESS_ISSUE" and keys[0] in "123":
+                    await rig.svc.receive(cid, "Flat 12, Rose Villa, near City Mall, 411021"); said.append(await phone.view()); said.append(await phone.press("1"))
+                for key in keys:
+                    if key in said[-1]["keys"]: said.append(await phone.press(key))
+                await phone.send(status="ended"); await phone.send(status="dialled"); said.append(await phone.view())
+                for x in filter(None, said): assert len(x["audio"]) == len(x["speak"]), x["speak"]
+    asyncio.run(go())
+    s, _ = agent.open_conversation(ndr())
+    assert voice.script(s, ndr(), datetime.now(agent.IST))["audio"] == []           # other languages use the device's voice

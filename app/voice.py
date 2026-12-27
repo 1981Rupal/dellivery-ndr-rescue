@@ -6,6 +6,8 @@ read-back, the yes, STOP and the TMS guards all work as they do in the chat. Not
 It rings on the customer's chat page, not on a phone line. A phone provider would use the same two
 things: `script()` to speak, and `Service.press()` for the key.
 """
+import hashlib
+import pathlib
 import re
 from dataclasses import replace
 from datetime import date, datetime
@@ -15,6 +17,7 @@ from .agent import State
 from .replies import SLOT, fmt, say
 
 RING_SECONDS, MAX_UNANSWERED = 45, 3
+RECORDED = pathlib.Path(__file__).parent.parent / "static/voice"      # see scripts/record_voice.py
 HOURS = range(9, 21)              # IST. Nobody is called at night
 
 # What the call says before each key, and the message that key sends.
@@ -31,7 +34,7 @@ WORDS = {
                    "hi": "कोई बात नहीं। कौन सा समय ठीक रहेगा?", "ta": "பரவாயில்லை. எந்த நேரம் வசதியாக இருக்கும்?"},
     "check_address": {"en": "Please check the new address on your screen.", "hinglish": "Screen par naya address dekh lijiye.",
                       "hi": "स्क्रीन पर नया पता देख लीजिए।", "ta": "திரையில் உள்ள புதிய முகவரியைச் சரிபார்க்கவும்."},
-    "press": {"en": "{label}, press {key}.", "hinglish": "{label} {key} dabaiye.", "hi": "{label} {key} दबाइए।", "ta": "{label} {key} அழுத்தவும்."},
+    "press": {"en": "{label}, press {key}.", "hinglish": "{label} {key} dabaiye.", "hi": "{label} {key} दबाइए।", "ta": "{label} {key}-ஐ அழுத்தவும்."},
 }
 KEYS = {   # key: (label, message)
     "prepaid": {"en": ("To pay online", "I will pay online"), "hinglish": ("Online payment ke liye", "mujhe online payment karna hai"),
@@ -55,14 +58,15 @@ SHORT_DAY, SHORT_MONTH = "Mon Tue Wed Thu Fri Sat Sun".split(), "Jan Feb Mar Apr
 
 
 def aloud(text: str, lang: str) -> str:
-    """"Tue 29 Dec" in full, in the language of the voice."""
+    """"Tue 29 Dec" in full, in the language of the voice. Recordings say only the weekday: four days ahead, that is enough."""
+    if (RECORDED / lang).is_dir(): return re.sub(rf"({'|'.join(SHORT_DAY)}) \d+ (?:{'|'.join(SHORT_MONTH)})", lambda m: DAYS[lang].split()[SHORT_DAY.index(m[1])], text)
     return re.sub(rf"({'|'.join(SHORT_DAY)}) (\d+) ({'|'.join(SHORT_MONTH)})",
                   lambda m: f"{DAYS[lang].split()[SHORT_DAY.index(m[1])]} {m[2]} {MONTHS[lang].split()[SHORT_MONTH.index(m[3])]}", text)
 
 
 def _times(s: State, now: datetime) -> list[tuple[date, str]]:
     """The next free day, morning or evening. If they turned a time down: the rest of that day, then the next one."""
-    free = agent.valid_days(now); days = [d for d in free if d > now.date()]
+    free = agent.free_days(s, now); days = [d for d in free if d > now.date()] or [d for d in agent.valid_days(now) if d > now.date()]
     if not _turned_down(s): return [(days[0], "morning"), (days[0], "evening")]
     day = date.fromisoformat(s.draft["day"])
     after = next((d for d in days if d > day), days[0])
@@ -107,8 +111,18 @@ def script(s: State, ndr: dict, now: datetime) -> dict:
     lang = "hi" if s.language == "hinglish" else s.language
     spoken, spoken_keys = _question(s, ndr, now, lang)
     if s.stage == "confirm" and s.proposal == "address_update": spoken = WORDS["check_address"][lang]
-    spoken = [spoken, *(WORDS["press"][lang].format(label=label, key=k) for k, (label, _) in spoken_keys.items())]
-    return {"text": text, "keys": {k: label for k, (label, _) in keys.items()}, "speak": [aloud(x, lang) for x in spoken], "voice": lang}
+    if (RECORDED / lang).is_dir(): spoken = spoken.replace(f" {ndr['brand']} ", " ")      # one recording for every brand
+    spoken = [*re.split(r"(?<=[.?।]) ", spoken), *(WORDS["press"][lang].format(label=label, key=k) for k, (label, _) in spoken_keys.items())]
+    return {"text": text, "keys": {k: label for k, (label, _) in keys.items()}, "speak": (lines := [aloud(x, lang) for x in spoken]), "audio": recordings(lines, lang), "voice": lang}
+
+
+def clip(line: str) -> str: return hashlib.sha256(line.encode()).hexdigest()[:12] + ".mp3"
+
+
+def recordings(lines: list[str], lang: str) -> list[str]:
+    """Most laptops have no Tamil voice, so its sentences are recorded. Empty if one is missing: then the device speaks."""
+    files = [f"{lang}/{clip(x)}" for x in lines]
+    return [f"/static/voice/{f}" for f in files] if all((RECORDED / f).is_file() for f in files) else []
 
 
 def message(s: State, ndr: dict, now: datetime, key: str) -> str | None:

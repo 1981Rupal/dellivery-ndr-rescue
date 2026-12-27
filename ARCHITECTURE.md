@@ -97,7 +97,8 @@ sequenceDiagram
 - **A second call about a booked delivery** says what is booked, and offers a return or a person. It offers no new slots, so it cannot book twice.
 - **A chat waiting for ops stays with ops** during a new call, until something is saved.
 - **Limits:** one automatic call, no more after three in a row go unanswered, and pilot customers are called only from 9 am to 9 pm. We never call a test-hook chat.
-- **The voice is the browser's own.** Some browsers make it online, so an address is shown on the screen and never spoken.
+- **Tamil is recorded, the rest is the browser's own voice.** Few laptops have a Tamil voice. The call says a fixed set of sentences, so they are recorded once and shipped as files: no server, no key, no cost per call. A test fails if a sentence has no recording.
+- **An address is never spoken,** only shown, because some browsers send the text to an online voice.
 - **Moving to a phone line** keeps the script and the keys. A provider such as Exotel or Twilio would speak `voice.script()` and send each key to `Service.press()`.
 
 ## Never booking twice

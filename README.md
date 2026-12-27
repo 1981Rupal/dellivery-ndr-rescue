@@ -57,13 +57,14 @@ The live console is a shared demo on sandbox data. The pilot customers' replies 
 
 **Known limits**
 - The call rings on the customer's chat page while it is open. Dialling a real number needs a phone provider account.
-- The voice comes from the customer's browser. If the device has no Hindi or Tamil voice, the page says so and shows the same words and keys to read.
+- Tamil is recorded, so it plays on any device. A speech recogniser checked every recording, but no Tamil speaker has checked the Tamil wording yet.
+- English and Hindi use the voice of the customer's browser. If the device has none, the page says so and shows the same words and keys to read.
 - The chat is a WhatsApp-style web page, not WhatsApp itself.
 - The AI fallback is built and tested with a stand-in, but has not run with a real key. Without a key, the agent asks again and then hands over.
 - New shipments arrive by polling every 15 minutes, and contact stops at the `MAX_CONTACTS` cap. The webhook receiver is built but not registered with the TMS.
 - Rules cannot know every phrasing. When unsure, the agent asks again, and the read-back is the safety net.
 - The console has one shared password and no limit on sign-in attempts. That suits a public sandbox demo, not a real rollout.
-- Cost per rescue shows as not measured until a fee per message is set in `MESSAGE_INR`, or AI is switched on.
+- Cost per rescue is an estimate. It counts every message sent at ₹0.115, WhatsApp's published fee in India before GST (set `MESSAGE_INR` to change it), plus any AI use. The demo itself sends nothing over WhatsApp.
 - "Rescued" means the TMS accepted a fix. The parcel still has to be delivered.
 
 ### Try the voice call
@@ -130,7 +131,7 @@ Every setting is explained in [.env.example](.env.example).
 ### Tests
 | Command | What it checks |
 |---|---|
-| `python -m pytest` | 303 tests: conversations, and end to end against a fake TMS that fails and loses replies |
+| `python -m pytest` | 308 tests: conversations, and end to end against a fake TMS that fails and loses replies |
 | `python -m evals.run` | The 300 sample conversations and four safety rules |
 | `python scripts/smoke.py [app url]` | 8 customers through a running app, with each result checked in the real TMS sandbox |
 
@@ -163,3 +164,6 @@ What checking the AI's work changed:
 
 - **Using the live app** showed the agent repeating its full question when a customer gave only a day. It now asks only for what is missing.
 - **Reviewing by hand** led to a full redesign of the first console.
+
+## Credits
+The Tamil recordings in `static/voice/ta` were made with [Indic Tiny TTS: Tamil](https://huggingface.co/sulabhkatiyar/indic-tiny-tts-tamil) by Sulabh Katiyar ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), trained on the [Rasa](https://huggingface.co/datasets/ai4bharat/Rasa) dataset by AI4Bharat (CC BY 4.0: Varadhan, Sankar, Raju and Khapra, INTERSPEECH 2024). `scripts/record_voice.py` makes them.

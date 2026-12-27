@@ -430,7 +430,7 @@ class Service:
                 "rescued_pct": round(100 * saved / n, 1) if n else None, "needs_ops": sum(r["needs_ops"] for r in rows),
                 "median_minutes_to_resolve": round(median(times) / 60, 1) if times else None,
                 "median_minutes_to_contact": round(median(waits) / 60, 1) if waits else None,
-                "inr_per_rescue": round(cost / saved, 2) if saved and cost else None, "by_reason": by, "outcomes": outcomes,
+                "inr_per_rescue": round(cost / saved, 2) if saved and cost else None, "message_inr": config.MESSAGE_INR, "by_reason": by, "outcomes": outcomes,
                 "returns_avoided_inr": [saved * x for x in config.RTO_INR]}
 
 
